@@ -1,0 +1,108 @@
+/* WPT theme for the Record Monitor pages.
+   Loaded after each page's own <style>, so it only overrides colours, fonts and the header.
+   Nothing here changes behaviour. Remove the <link> to this file and the pages look as before.
+
+   Brand tokens (WPT style guide): blue is structure, red is the accent, navy is the field.
+   Status colours are NOT brand colours and are kept as they were: red = recording / on program,
+   amber = alarm or warning, green = OK. */
+
+@font-face { font-family: "Poppins"; font-weight: 400; font-style: normal; font-display: swap; src: url(/assets/fonts/poppins-400.woff2) format("woff2"); }
+@font-face { font-family: "Poppins"; font-weight: 500; font-style: normal; font-display: swap; src: url(/assets/fonts/poppins-500.woff2) format("woff2"); }
+@font-face { font-family: "Poppins"; font-weight: 600; font-style: normal; font-display: swap; src: url(/assets/fonts/poppins-600.woff2) format("woff2"); }
+@font-face { font-family: "Poppins"; font-weight: 700; font-style: normal; font-display: swap; src: url(/assets/fonts/poppins-700.woff2) format("woff2"); }
+@font-face { font-family: "Poppins"; font-weight: 800; font-style: normal; font-display: swap; src: url(/assets/fonts/poppins-800.woff2) format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-style: normal; font-display: swap; src: url(/assets/fonts/jetbrains-mono.woff2) format("woff2"); }
+
+:root {
+  /* WPT brand */
+  --wpt-blue: #005EDA; --wpt-blue-dk: #003E90; --wpt-blue-mid: #337EE1; --wpt-blue-lt: #CCDFF8;
+  --wpt-navy: #04003A; --wpt-red: #F3004E;
+
+  /* the pages' own variables, re-tuned to a navy control-room field */
+  --bg: #030220; --panel: #0A0D3D; --panel-2: #121A57; --line: #1C2970; --line-2: #2B3D8F;
+  --text: #F4F7FF; --muted: #A9BBE3; --dim: #7386BC;
+  --rec: #F3004E; --danger: #FF4D6D;
+  --row-line: #141C58; --row-hover: #0E1549; --row-sel: #0F2265;
+  /* Poppins is the WPT face, but its 1 reads like an I or l (HD 11, DCK11_LOAD1, 192.168.10.111), so it is
+     used for the chrome only: title, tabs, headings, buttons, labels. Device names, drive names, addresses
+     and help text use a plain face, and timecode stays in the mono face. */
+  --brand: "Poppins", "Segoe UI", Arial, sans-serif;
+  --sans: "Segoe UI", Arial, Helvetica, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+}
+
+.title, .tabs a, section h2, dialog h3, .lockbox h3, button, .ctrl, .nav, th, .group-h, #banner, .lbl,
+.form > .lab, .kv > span:nth-child(odd), label.inline, span.inline, .fields label, #dirtyMsg, .dbody h4 { font-family: var(--brand); }
+#banner .sub, button.ren, .ord button { font-family: var(--sans); }
+
+html, body { background: var(--bg); }
+body { background: radial-gradient(120% 70% at 85% 0%, #071B5C 0%, var(--bg) 55%) fixed, var(--bg); }
+
+/* ---------- header: logo on the left, blue + red rule underneath ---------- */
+header {
+  background: radial-gradient(120% 220% at 85% 0%, #0A2A7A 0%, var(--wpt-navy) 55%, #02001F 100%);
+  border-bottom: 3px solid var(--wpt-blue);
+  border-image: linear-gradient(90deg, var(--wpt-blue) 0 70%, var(--wpt-red) 70% 100%) 1;
+}
+.brand { display: flex; align-items: center; flex: none; margin-right: 2px; }
+.brand img { display: block; height: 30px; width: auto; }
+.title { font-weight: 700; letter-spacing: .12em; color: #fff; }
+.title small { color: var(--wpt-blue-lt); font-weight: 600; }
+.ver { color: var(--wpt-blue-lt); opacity: .7; }
+.clock { color: var(--wpt-blue-lt); }
+
+.tabs { border-color: var(--line-2); }
+.tabs a { font-weight: 700; letter-spacing: .1em; background: rgba(4, 0, 58, .55); color: var(--wpt-blue-lt); }
+.tabs a + a { border-left-color: var(--line-2); }
+.tabs a:hover { color: #fff; background: rgba(0, 94, 218, .25); }
+.tabs a.on { background: var(--wpt-blue); color: #fff; }
+
+/* ---------- controls ---------- */
+input:focus, select:focus { outline-color: var(--wpt-blue-mid); }
+input[type=checkbox] { accent-color: var(--wpt-blue); }
+button, .ctrl, .nav { font-weight: 600; }
+button:hover:not(:disabled), .ctrl:hover, .nav:hover { border-color: var(--wpt-blue-mid); }
+button.stop { background: #F4F7FF; border-color: #F4F7FF; color: var(--wpt-navy); }
+button.primary, button.rec.blue { background: var(--wpt-blue); border-color: var(--wpt-blue); color: #fff; }
+button.primary:hover:not(:disabled), button.rec.blue:hover:not(:disabled) { background: var(--wpt-blue-mid); border-color: var(--wpt-blue-mid); }
+button.danger { border-color: #7A1235; background: #26061A; }
+button.danger.solid { background: var(--danger); border-color: var(--danger); }
+/* Rec + EDL and Stop + EDL: the pair that starts and ends a show, outlined in WPT red */
+button.combo.rec { background: #B00038; border-color: var(--wpt-red); box-shadow: inset 0 0 0 1px #FF6A97; }
+button.combo.stop { box-shadow: inset 0 0 0 2px var(--wpt-red); }
+.ctrl.sound.on { background: #14307A; border-color: var(--wpt-blue-mid); color: #fff; }
+a, .files a, #problems a { color: #9CC2FF; }
+#problems a { color: #FF9AB0; }
+.hwarn, .hwarn:visited { color: #140c00; }
+
+/* ---------- panels, tables ---------- */
+section h2 { color: var(--wpt-blue-lt); background: rgba(0, 94, 218, .10); }
+section h2::before { content: ""; flex: none; width: 7px; height: 7px; background: var(--wpt-red); transform: rotate(45deg); margin-right: 2px; }
+.bar { background: #070A33; }
+td, .dev td, .live td, .plist .p, .files .show, .rows .r { border-color: var(--row-line); }
+tr.sel td { background: var(--row-sel); }
+tr:hover td, .dev tr.drow:hover td { background: var(--row-hover); }
+tr.sel:hover td { background: #12297A; }
+.dev tr.sub td { background: #060930; }
+.lamp { background: var(--panel-2); }
+.cuts tr:first-child td { background: #2A0620; }
+.cuts tr:hover td { background: transparent; }
+.cuts tr:first-child:hover td { background: #2A0620; }
+.savebar { background: #05062B; }
+dialog::backdrop { background: rgba(2, 1, 24, .78); }
+dialog h3 { background: rgba(0, 94, 218, .10); }
+.banner.info { background: #081A4F; border-color: var(--wpt-blue-dk); color: var(--wpt-blue-lt); }
+
+/* ---------- monitor ---------- */
+.group-h { color: var(--muted); display: flex; align-items: center; gap: 9px; }
+.group-h::before { content: ""; width: 7px; height: 7px; background: var(--wpt-red); transform: rotate(45deg); }
+.src { color: var(--wpt-blue-lt); }
+.pill.pgm { background: #45061F; color: #FF9DB9; }
+.tile.pgm { border-color: #8A0A35; }
+.tile { box-shadow: 0 1px 0 rgba(255, 255, 255, .03) inset; }
+#banner.idle { background: #070A33; }
+#lost { background: rgba(2, 1, 24, .9); }
+/* touch screens have no hover: keep Bypass reachable */
+@media (hover: none) { .bypass-btn { opacity: .75; } }
+
+@media (max-width: 700px) { .brand img { height: 24px; } }

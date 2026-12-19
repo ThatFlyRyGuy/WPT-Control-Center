@@ -1,0 +1,316 @@
+# WPT Record Monitor
+
+A record-status monitor, deck control panel and EDL logger for a live TV production kit:
+16 Blackmagic HyperDecks, a TASCAM DA-6400 multitrack recorder and REAPER, with vMix, a TSL
+switcher (Ross Carbonite, Ultrix …) or a Blackmagic ATEM as the switcher. It runs as a small Node.js server on a Windows PC on the show network and serves web
+pages to any screen on that network.
+
+The user is a broadcast engineer (not a software developer) who runs this on live shows. Explain
+changes in production terms, keep the UI operable under pressure, and never surprise them on show day.
+
+**The work plan is `NEXT_VERSION.md`.** Work through it in priority order, one item at a time.
+
+## Safety rules (read first)
+
+- **This machine may be on a live show network.** Record, Stop and Format commands reach real decks,
+  and Format erases media. Never send any command to a real device (anything not on 127.0.0.1)
+  without asking the user first and naming the device and the command.
+- Develop and test against the mock devices (`tools/mock-devices.js`) and demo mode (`--demo`).
+  Real-hardware testing is done with the user, between shows, with blank media.
+- Read-only checks against real devices (connecting, polling status, `--debug` captures) are fine
+  once the user has said the kit isn't recording a show.
+- The switcher side is read-only by design: the monitor never sends vMix a function, never sends a
+  TSL packet, and never calls the ATEM library's `sendCommand` or any of its command methods (cut,
+  auto, change program …). Keep it that way.
+- Never edit or overwrite the user's `config.json` or `runtime-state.json` without asking. They hold
+  the real deck IPs, the TASCAM password, and the deck names, labels and switcher mappings. Never start
+  `node server.js` with no config argument in this folder for testing: that is the real config (and
+  a Settings save there rewrites it). Test the fresh-install path from a scratch copy of the app.
+- Format must keep its safety checks: typed FORMAT confirmation, a second confirm, skip recording
+  or offline devices, a server-side recheck of live deck state, the `allowFormat` switch, and the
+  server-side load check (warnings must be acknowledged).
+
+## Running it
+
+Windows, from a command prompt in this folder (double-clicking `server.js` opens Windows Script Host
+and fails; Smart App Control blocks unsigned `.bat` files):
+
+```
+node server.js                         real devices, ./config.json
+node server.js --demo                  everything simulated, including the switcher (the one set in
+                                       Settings → Switcher: vMix, TSL or ATEM)
+node server.js --debug                 print raw TASCAM / switcher traffic, and save the switcher's
+                                       tally to captures\ (for tools/replay-tally.js)
+node tools/mock-devices.js             mock HyperDecks, TASCAM, vMix, TSL switcher and ATEM on 127.0.0.1
+node server.js tools/mock-config.json  the real drivers against those mocks (port 3009)
+                                       (a Settings save rewrites tools/mock-config.json: use a copy)
+node server.js tools/mock-config-tsl.json   the same decks, following the mock TSL switcher
+node server.js tools/mock-config-atem.json  the same decks, following the mock ATEM
+node tools/mock-devices.js --tsl 5.0 --tsl-tcp   the mock TSL switcher sends 5.0 over TCP (default 3.1, UDP)
+node tools/replay-tally.js captures\tally_….jsonl   replay a --debug capture into a monitor (see its header)
+npm ci                                 install the ATEM library from package-lock.json (needs internet;
+                                       the release zip already has node_modules)
+node tools/mock-devices.js --tc 23:58:00:00   mock deck timecode starts there (midnight tests)
+node tools/mock-devices.js --decks 16          16 mock HyperDecks (19901–19916), for drive names
+node server.js tools/mock-config-16.json       the 16-deck mock config (use a copy: saves rewrite it)
+node tools/check-edl.js tools/mock-edl         check the newest show's .txt and .edl
+node server.js --shortcut [config]             Windows: desktop + Start menu shortcuts (cmd /k running
+                                               node.exe with full paths); --startup adds the Startup
+                                               folder. Exits without starting the server.
+```
+
+In the mock-devices window, `fast 3000` + Enter makes the mock vMix cut 3,000 times, 80 ms
+apart, then hold still (`auto` resumes normal cutting). Start logging first. A test script can send
+`FASTCUTS 3000 80` to the vMix port instead (`AUTO` resumes).
+
+Mock drives are named `DCK01_LOAD1`, `DCK02_LOAD1` … (19903 also has an SD card in slot 1). `name 7
+DCK07_LOAD3` + Enter renames deck 7's USB drive (a drive from another load). A test script can send
+`MOCKNAME DCK07_LOAD3` or `MOCKNAME slot 1 <name>` to the deck's port, and `MOCKCUT 10` to make that
+deck keep only 10 characters of the names it formats (read-back test; `MOCKCUT 0` turns it off).
+`deck 1 drop` + Enter takes mock deck 1 off the network (it keeps recording) until `deck 1 up`; a test
+script sends `MOCKDROP 8000` to the deck's port instead (back after 8 s). That's the line TC dropout test.
+
+Besides the decks in `mock-config.json` (HyperDecks 19901 current firmware, 19902 older firmware,
+TASCAM 19923, vMix 18099), the mocks run spares for Settings tests: HyperDeck 19903, a second TASCAM
+19924 (one session each), and vMix on 18100 as well (same state as 18099, so a vMix address change
+can be tested without a false cut). The mocks log each HyperDeck and vMix connect and disconnect, and each TASCAM login, which shows
+whether a settings save reconnected a device.
+
+The mock TSL switcher sends tally to the monitor at 127.0.0.1:40001 (3.1 over UDP unless told
+otherwise) and takes test commands as lines on TCP 19940; the mock ATEM answers on UDP 9910 and takes
+test commands on TCP 19950. Both go through cuts, mixes, keys, a box and graphics on their own; the
+header of `tools/mock-devices.js` lists their commands (`tsl cut 2`, `atem mix 3 1000` … in its
+window). The mock ATEM logs "sent a command packet" if a client ever sends it one, so a test can
+prove the monitor stayed read-only. `tools/mock-config-atem.json` needs the ATEM library
+(`node_modules`); nothing else does.
+
+Pages: `/` monitor, `/control` control, `/settings` settings. Ctrl+C shuts down cleanly (closes the
+EDL, logs out of the TASCAM, and writes `config_unsaved.json` if `config.json` still can't be saved).
+So does closing the server window with its X (SIGHUP on Windows, which allows about 10 s).
+
+## Files
+
+- `server.js`: everything server-side, in one file, in this order:
+  - `VERSION` (3.0.0; `package.json` and `package-lock.json` say the same: change all three), shown
+    as `V_SHORT` (3.0) on the pages, in the window title and first line, and in each .txt header.
+  - `--shortcut` / `--startup`: `shellLink()` writes a .lnk byte by byte (MS-SHLLINK: header, an ID
+    list This PC › drive › folders › file with v3 `BEEF0004` long names, LinkInfo with the ANSI and
+    Unicode path, then description, relative path, start-in folder, arguments and icon). The relative
+    path (from the shortcut's folder to cmd.exe, same drive only) is Windows' second way to the
+    program if the ID list doesn't lead to it, so each shortcut is built for its folder.
+    `shellFolders()` reads the Desktop / Programs / Startup folders from `reg query` (falls back to
+    the usual paths).
+    `makeShortcuts()` runs before the config is read and exits. Windows only; not yet tried on Windows.
+  - settings model: `DEFAULTS`, `DEVICE_TYPES`, `normalize()` (fills defaults, keeps unknown keys;
+    `fillDriveIds()` gives each HyperDeck a `driveId`), `serialize()` (writes `configVersion: 3`),
+    `validate()` (returns `[{path, msg}]`; drive IDs unique, templates fit at Load 9)
+  - drive names: `cfg.drives.exfat` / `.hfs` templates with `{drive} {load} {slot} {show} {date}`,
+    `FS_LIMIT`, `fillDrive()`, `tplPattern()` / `loadOf()` (read the load back from a volume name),
+    `nameProblem()`
+  - config and `runtime-state.json` loading. No `config.json` at the default path = `SETUP` (fresh
+    install: the pages redirect to /settings). A v2.4 `runtime-state.json` with names / vmixMap /
+    showName overrides `config.json` until the first save folds them in (`pendingFold`).
+    `applyGlobals()` / `applyEdlSettings()` turn `cfg` into the live timing and EDL values.
+  - timecode math (`tcToFrames` / `framesToTc`, NDF and DF)
+  - `Device` base class: state, alarm levels (`snapshot()`), timecode extrapolation (`tcAt()`),
+    and for line TC `tcCountOn()` (counted on from the last reading after a dropout; `_tcRolling` is
+    whether it was recording then) and `_tcFresh` (a reading has come in since it last came online)
+  - `TcpDevice`: reconnect with backoff, watchdog, connect timeout
+  - `HyperDeck`: Ethernet protocol on TCP 9993. Every command goes into a FIFO and each reply
+    below 500 answers the oldest command that can accept it (5xx are unsolicited). Polls are dropped
+    to resync if replies go missing; user commands never are. Media are keyed by device name so a
+    USB drive reported as both "slot 3" and an external device is counted once. Format refuses a
+    volume name that doesn't fit (`nameProblem()`; never cut short), then reads each name back
+    from the deck and throws with `formatted: true` if the deck reports a different one.
+  - `Tascam`: DA-6400 TELNET on TCP 23. Login: send Enter → "Enter Password" → password →
+    "Login Successful". Commands are `0` + hex code + LF CR, at least 20 ms apart. Telnet IAC
+    negotiation is stripped and refused.
+  - `Reaper`: REAPER web interface, `GET /_/TRANSPORT`, record `/_/1013`, stop `/_/1016`.
+  - switchers: `SW_TYPES`, and per type the device field that maps a deck to a source
+    (`SRC_FIELD`: `vmixInput`, `tslSource`, `atemInput`). `SwitcherBase` (a mixin) is what every
+    switcher shares: `setPicture()` hands the program picture (`{ids, names}`: one source, or
+    several for a box) to `edl.onPicture()`, deduplicated and inside try/catch; `upgradePicture()`
+    turns the open event into a box (`edl.upgrade()`); `lamp()` keeps each source's PGM/PVW lamps and
+    the last 30 changes for the live tally list; `swInfo()` is what the pages show. `makeSwitcher()`
+    builds the one for `cfg.switcher.type`; `swConn()` says when a save needs a new connection
+    (otherwise `reconfig()`), and `carry()` keeps the program across a move so no false cut is logged.
+  - `VMix`: vMix TCP API on 8099. `SUBSCRIBE ACTS` for program changes, `XMLTEXT vmix/active` polled
+    every 500 ms as a backstop, `XML` every 5 s for input titles.
+  - `TslSwitcher`: listens for TSL UMD 3.1 and 5.0 on UDP and TCP on one port (`tsl.port`, default
+    40001), optionally only from given senders (`tsl.from`). Program tally is on for everything on
+    air, so the picture is worked out from it: mapped sources are cameras; a camera coming on is a
+    cut (or the one before going off, with `switcher.transitionAt` = `end`); two cameras held together
+    longer than `tsl.longestDissolve` are a box; with no camera on air, the unmapped sources on air
+    are logged as a no-ISO event; anything shorter than 2 frames is ignored.
+  - `AtemSwitcher`: through the `atem-connection` library (`loadAtemLib()` requires it only when
+    an ATEM is set, and stops it taking over Ctrl+C). Read-only. `atemPicture()` reads the program
+    M/E's background (the preview input while a transition runs, with timing `start`), follows
+    re-entry to the M/E that's on it (`atem.reentry`), and turns SuperSource into a box of its
+    enabled boxes (`atem.superSource`). `atemLamps()` feeds the live tally list; key and DSK changes
+    go to the .txt as `-- KEY` lines with `atem.keyComments`. A 2-frame settle drops a source that
+    passes through program for less than that.
+  - `capture`: with `--debug`, every tally message the switcher sends, as JSON lines in
+    `captures/tally_<date>_<time>.jsonl` next to the config (written in the background; never in the
+    cut path). `tools/replay-tally.js` plays one back.
+  - `LogFile`: every EDL file write. Append-only; a failed write never throws (it would crash the
+    server from inside a switcher's socket handler): the text waits in memory, is retried on the next
+    cut and every 3 s, and `edl.rescue()` writes `_recovered` copies at shutdown.
+  - `edl`: the EDL logger. Appends to a `.txt` cut list and a CMX 3600 `.edl`; each .edl event is
+    written once, when the next cut sets its out point (the last one at Stop). One file by default,
+    4-digit event numbers from 1000 (one space after, so the other columns don't move);
+    `edl.splitAt999` writes 999-event parts instead. Record TC = line TC, counted on past midnight
+    as 24:00:00:00+ (`place()`); `edl.recordStart` starts the timeline at a fixed TC instead.
+    `edl.onPicture()` is the cut: the decks come from the active switcher's mapping (`deckFor()`).
+    A box is one event with the first camera's deck as the reel and the others in a comment (the
+    .txt deck column says `BOX: HD 01 + HD 02`); `edl.upgrade()` makes the open event a box after
+    the fact (TSL), with a `-- BOX` line in the .txt. A picture with no mapped source is an AX
+    event named after the source, "(no ISO recording)". `edl.note()` writes a `-- KEY` line (.txt only).
+    The .txt's source columns are per switcher (`COL`).
+    Line TC: `lineSrc()` says where it comes from (`deck`; `count`: the chosen deck dropped off during
+    this log, counted on from its last reading; `clock`: it hasn't reported since logging started, PC
+    clock; `pc`: no deck chosen). `stamp()` uses it; `lineMark()` is the mark on a cut's .txt line;
+    `lineCheck()` (each cut, and every 250 ms) writes a `-- LINE TC` line when the source changes;
+    `lineInfo()` is the warning for the pages. `start()` with the chosen deck not reporting holds cuts,
+    notes and box upgrades (`hold()`) for up to `LINE_WAIT_MS` (5 s), then `release()` replays them
+    stamped at their own moments; `stop()` releases first.
+  - `edlShows()` / `zipFiles()`: the EDL file list grouped by show, and its .zip download (deflate
+    from Node's own zlib).
+  - `Sim` / `SimVMix` / `SimTsl` / `SimAtem`: demo-mode simulators (demo drives are named from the
+    exFAT template, Load 1). `SimAtem` feeds `AtemSwitcher` a made-up state, so the demo needs no
+    library; `SimTsl` feeds `TslSwitcher` tally as if from a Carbonite.
+  - boot: `devices` (one array, changed in place by settings saves), `makeDevice()`, `makeSwitcher()`.
+  - saving config: `writeConfig()` / `flushConfig()`: the only writer of `config.json`. Keeps
+    `config.backup.json`, writes atomically (tmp + rename), keeps a hand edit made while running as
+    `config.outside-edit.json` (detected by hash), and on failure keeps the change live, sets
+    `cfgSave.error` (shown on every page) and retries every 5 s. `saveShowData()` is the Control
+    page's path (names, labels, mapping, show name).
+  - `planChanges()`: what a save will do, what needs the user's OK (keys like `rm-rec:hd03`,
+    `rename:hd02`, `vmix` / `tsl` / `atem` / `switcher`, `folder:`), what's refused (EDL settings while logging, a busy deck).
+    `reconnectReason()` decides which devices reconnect. `applySettings()` applies live: only
+    changed devices reconnect, poll timers `retime()` without reconnecting, a switcher move keeps the
+    program so no false cut is logged.
+  - merge: `flatSettings()` / `mergeSettings()`. A save sends `base` (the page as loaded) and `next`;
+    only fields the page changed are applied, and a field changed elsewhere since is a 409 conflict
+    (resolve `mine` / `theirs`). Devices are keyed by ID, order by `['devices','@order']`.
+  - `saveSettings()`: merge → validate → plan → ask (`needConfirm`) → apply → write.
+  - Format: `formatPlan()` is the load check (name problems, duplicates, Load 1–9, and warnings for
+    mixed loads, the same load, and the load formatted last, each with a key that includes the drives'
+    current names). `formatRoute()`: PIN → typed FORMAT → problems (400) → warnings not acknowledged
+    with those exact keys (409 with the new check) → `runCommand()` → `runtime.lastLoad` /
+    `lastLoadAt` / `lastFs`. `POST /api/format/check` returns the plan for the dialog, so the dialog
+    and the server always see the same check. `loadSummary()` is the Control page's "Drives: LOAD 2
+    on all 16".
+  - Test probes (`probeHyperDeck`, `probeTascam`, `probeVmix`, `probeReaper`, `probeTsl`,
+    `probeAtem`) and `testTarget()`: read-only, and an address the monitor already holds is answered
+    from the live connection. `probeTsl` listens for up to 4 s and lists this PC's addresses;
+    `probeAtem` connects for up to 5 s, reads the model and program, and disconnects.
+  - profiles (`profiles/` next to the config), PIN (scrypt hash in `cfg.pin`, cookie sessions in
+    memory, 12 h, 5 wrong tries = 1 minute lockout per IP).
+  - HTTP server: `/events` (server-sent events, full snapshot 4×/s), `/api/*` endpoints (settings
+    ones in `settingsRoute()`, behind the PIN when one is set), `/edl/<file>`, `/edl-zip/<show>.zip`.
+- `public/index.html`: monitor page. Rebuilt from the snapshot on every update.
+- `public/control.html`: control page. The table is built once and updated in place, so typing in
+  a field isn't wiped by the 4×/s updates. Keep that property for any new inputs.
+- `public/settings.html`: settings page. Edits live only on the page (`form`) until Save; the 4×/s
+  updates only touch status cells, and the 10 s refresh skips while anything is unsaved or focused.
+- `public/assets/`: the WPT theme (this copy only; upstream v3.0 has no such folder). `wpt.css` is
+  loaded after each page's own `<style>` and only overrides colours, fonts and the header;
+  `wpt-logo-white.svg`, `wpt-logo-navy.svg`, `wpt-icon.svg`; `fonts/` (Poppins, JetBrains Mono, OFL).
+  Served by `asset()` in `server.js` (just before `runCommand()`): GET and HEAD only, that one folder and its
+  `fonts` folder, file types from `ASSET_TYPES`. Keep it read-only and keep it to that folder.
+  Poppins is for the chrome only (`--brand`); names, drive names and addresses use `--sans`, because
+  Poppins' 1 reads as an I. New UI text that can hold a digit belongs in `--sans` or `--mono`.
+- `REAL_KIT_CHECKS.md`: the between-shows checklist for the real kit (items 1–5 and the v2 checks).
+  Add to it whenever something can only be confirmed on real hardware.
+- `config.example.json`: config template (`configVersion: 3`). The user's real `config.json` is not in git.
+  Since v3 it also holds deck names, source labels (`label`), switcher mapping (`vmixInput`,
+  `tslSource`, `atemInput`: one each, so a deck keeps its mapping for every switcher) and show name.
+- `runtime-state.json` (created at run time): armed, bypass, clip prefixes, EDL reference deck and
+  offset, the load formatted last (`lastLoad`, `lastLoadAt`, `lastFs`), plus a copy of the labels so
+  v2.4 still shows them after a rollback.
+- Written next to the config at run time, all git-ignored: `config.backup.json`,
+  `config.outside-edit.json`, `config_unsaved.json`, `profiles/`, `edl-demo/`.
+- `tools/`: mock devices and their configs (`mock-config.json` 3 decks, `mock-config-16.json` 16
+  decks, `mock-config-tsl.json` and `mock-config-atem.json` the 3 decks on the mock TSL switcher
+  and mock ATEM; mock output goes to `tools/mock-edl/`),
+  `check-edl.js`, which checks a show's .txt and .edl against each other (read-only), and
+  `replay-tally.js`, which plays a `--debug` tally capture back into a monitor with its timing (it
+  acts as vMix or the ATEM, or sends the TSL packets).
+- `package.json` / `package-lock.json`: the one dependency, `atem-connection` pinned to 3.11.1 (and
+  what it pulls in, 27 packages). `node_modules/` is git-ignored; the release zip ships it (`npm ci`
+  rebuilds it from the lock file). Its native part (`@julusian/freetype2`, used only for ATEM
+  graphics we never touch) has prebuilt Windows binaries, so no compiler is needed.
+- Written next to the config with `--debug`: `captures/` (git-ignored).
+
+## Conventions
+
+- **No npm dependencies**, except the ATEM library (`atem-connection`, exact version in
+  `package.json`, item 4a). Plain Node 18.15+. Load it only through `loadAtemLib()`, only when the
+  switcher is an ATEM, so everything else runs without `node_modules`. A library update is a change
+  to test like any other (mocks, then the real ATEM between shows).
+- Device names, labels and anything from devices go through `esc()` before going into HTML.
+- File-safe names use `safeName()`: anything outside `A–Z a–z 0–9 _ -` becomes `_`.
+- Name limits: exFAT volume 11 characters, HFS+ 27; TASCAM file-name user word 31; HyperDeck record
+  prefix 64 (ours, `NAME_MAX`). A name that doesn't fit is refused (`clipName()`, `nameProblem()`),
+  never shortened.
+- The user runs Windows. Give command-prompt instructions, not bash.
+- After any change: `node --check server.js`, run demo mode, run against the mocks, and look at the
+  pages. Use a headless browser for screenshots if one is installed; otherwise ask the user to look.
+- Demo mode writes nothing but EDL logs: no `config.json`, `runtime-state.json` or profiles, and its
+  logs go to `edl-demo` next to the config. Still run it with a config file in another folder (a copy
+  of `config.example.json` in a temp folder) so the real one isn't even read.
+- `config.json` is written only through `writeConfig()`. Settings changes go through
+  `saveSettings()`, so they're validated, planned and confirmed the same way from every page.
+- The Settings Test button stays read-only: never a record, stop or format, and never a second
+  connection to an address the monitor already holds (the TASCAM takes one session).
+- EDL files are written only through `LogFile`. Nothing that can throw may run in the cut path
+  (`setPicture()` → `edl.onPicture()`, for every switcher): an exception there stops the whole
+  server mid-show. The TSL and ATEM handlers (UDP and TCP data, the ATEM library's events) run
+  inside try/catch (`safe()`), so bad data from those switchers is logged, never fatal.
+
+## Verified vs unverified
+
+Tested only against mocks written from the manufacturers' documentation. Not yet confirmed on real
+hardware. Treat these as open questions, and use `--debug` captures from the real kit to settle them:
+
+- TASCAM: the login sequence and whether a second control session is refused.
+- HyperDeck: the device names reported for USB drives (`external drive list`), names with spaces,
+  the exact `216 format ready` token reply, and whether 11-character exFAT names are kept in full.
+- vMix: that ACTS plus polling neither misses nor doubles cuts on fast cutting; the `<version>` and
+  `<edition>` fields in the XML (shown by Test).
+- Settings Test: the TASCAM `0F` version request / `8F` reply and the `exit` logout; HyperDeck
+  `software version` in `device info`, and its `120 connection rejected` when another client holds it.
+- TSL: written from the TSL UMD 3.1 and 5.0 documents, not from a capture. Open: which 3.1 tally
+  bit (or 5.0 side and colour) a real Carbonite uses for program; whether it sends program tally for
+  keys and both sides of a dissolve as assumed; its 5.0 screen and index numbering; its refresh rate;
+  that the picture rules give the operator's cuts on a real show, dissolves and boxes included (a
+  `--debug` capture plus the operator's cut list, replayed with `tools/replay-tally.js`).
+- ATEM: the library is real (atem-connection 3.11.1) but has only talked to the mock ATEM here,
+  which speaks protocol 2.30 (firmware 8.1.1 era) as the library does. Open: a real ATEM's state for
+  transitions (preview input while `inTransition`), re-entry and SuperSource; key and DSK
+  `onAir`; the connection count with ATEM Software Control and Companion connected; staying
+  connected through a full show; the library loading on the Windows show PC from the zip's
+  `node_modules`; Windows Firewall letting the replies in.
+- Windows start-up (item 5): the .lnk files from `--shortcut` were checked with two independent
+  parsers (LnkParse3, pylnk3), not on Windows. Open: that Windows opens them, Smart App Control lets
+  them run, the folders found are right (OneDrive desktops too), the Startup one starts the monitor at
+  sign-in, and closing the window with its X finishes the EDL.
+- Line TC (item 5): the wait at start and counting on through a dropout were tested with mock decks
+  that keep recording while off the network. Open: the same on a real deck (unplug its cable), and
+  how a real deck's timecode compares with the count when it's back.
+
+Confirmed on the real kit: the HyperDecks connect and report status; the TASCAM originally
+disconnected repeatedly (fixed in v2.1 by the login sequence above, but not yet re-confirmed).
+
+## Known limits being fixed in v3
+
+See `NEXT_VERSION.md`. Item 1 (EDL past 999 cuts, and past midnight) is done in code; its
+Resolve and Premiere import checks on the real kit are still open. Item 2 (Settings page) is done
+in code; its checks on the real kit (Test and live apply against the real decks, TASCAM and vMix,
+between shows) are still open. Item 3 (drive names, load check) is done in code; its real-kit checks
+(11-character exFAT names kept, HFS+ on USB and card slots, read-back timing) are still open.
+Item 4 (EDL from vMix, TSL or ATEM) is done in code; its real-kit checks (a Carbonite capture against
+the operator's cut list, and a test show on a real ATEM alongside Software Control and Companion)
+are still open. Item 5 (version, name limits, Windows shortcuts, Stop + EDL wording, line TC when
+its deck isn't reporting) is done in code. Every check still open on the real kit, for all five
+items and from v2, is in `REAL_KIT_CHECKS.md`.
