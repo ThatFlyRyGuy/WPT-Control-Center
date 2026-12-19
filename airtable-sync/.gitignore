@@ -1,0 +1,4 @@
+# Yours only: the base ID and table IDs, the token, and what the script last set
+config.json
+airtable-token.txt
+sync-state.json

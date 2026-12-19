@@ -26,6 +26,9 @@ const crypto = require('crypto');
 // the version: shown on every page, in the server window and in each EDL log (package.json says the same)
 const VERSION = '3.0.0';
 const V_SHORT = VERSION.replace(/\.0$/, ''); // 3.0
+// This copy: upstream 3693b07 (v3 item 6) plus the WPT changes listed in README.md. Shown in Settings →
+// Advanced and in the first line of the window and the log, so it can be told from upstream's 3.0.
+const EDITION = 'WPT edition 1, on upstream 3693b07';
 const args = process.argv.slice(2);
 const DEMO = args.includes('--demo');
 const DEBUG = args.includes('--debug');
@@ -3067,7 +3070,7 @@ function settingsInfo() {
 function versions() {
   let atem = '';
   try { atem = JSON.parse(fs.readFileSync(path.join(__dirname, 'node_modules', 'atem-connection', 'package.json'), 'utf8')).version || ''; } catch {}
-  return { app: V_SHORT, node: process.version.replace(/^v/, ''), atem };
+  return { app: `${V_SHORT} (${EDITION})`, node: process.version.replace(/^v/, ''), atem };
 }
 // the Settings page, profiles, Test and the PIN itself; [status, body] or null if it isn't one of these
 async function settingsRoute(req, res, url, q, b) {
@@ -3260,7 +3263,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(404); res.end();
   } catch (e) { if (!res.headersSent) json(res, e.status || 400, { error: e.message }); else res.end(); }
 }).listen(LISTEN_PORT, () => {
-  log(`WPT Record Monitor ${V_SHORT} · ${cfg.title || 'Record monitor'} ${DEMO ? '(DEMO MODE: settings are not saved; EDL logs go to edl-demo) ' : ''}${DEBUG ? '(DEBUG) ' : ''}— monitor http://localhost:${LISTEN_PORT}   control http://localhost:${LISTEN_PORT}/control   settings http://localhost:${LISTEN_PORT}/settings  (${devices.length} devices${sw ? ', ' + SW_TYPES[sw.kind] : ''})`);
+  log(`WPT Record Monitor ${V_SHORT} (${EDITION}) · ${cfg.title || 'Record monitor'} ${DEMO ? '(DEMO MODE: settings are not saved; EDL logs go to edl-demo) ' : ''}${DEBUG ? '(DEBUG) ' : ''}— monitor http://localhost:${LISTEN_PORT}   control http://localhost:${LISTEN_PORT}/control   settings http://localhost:${LISTEN_PORT}/settings  (${devices.length} devices${sw ? ', ' + SW_TYPES[sw.kind] : ''})`);
   if (SETUP) log(`No config file yet (${cfgPath}). Open http://localhost:${LISTEN_PORT}/settings to add the devices; Save creates it.`);
   else if (!DEMO && pendingFold) log('Settings: deck names, labels and vMix mapping are read from runtime-state.json, as in v2.4. The next settings save moves them into config.json (the current one is kept as config.backup.json).');
   else if (!DEMO && !cfgDisk.v3) log('Settings: config.json is in the v2.4 layout. The next settings save rewrites it in the new layout (the current one is kept as config.backup.json).');

@@ -233,6 +233,27 @@ So does closing the server window with its X (SIGHUP on Windows, which allows ab
   `fonts` folder, file types from `ASSET_TYPES`. Keep it read-only and keep it to that folder.
   Poppins is for the chrome only (`--brand`); names, drive names and addresses use `--sans`, because
   Poppins' 1 reads as an I. New UI text that can hold a digit belongs in `--sans` or `--mono`.
+- WPT edition (this copy only; upstream `3693b07` has none of it). `EDITION` names it. In `server.js`:
+  - `log()` also appends to `logs/monitor_<date>.log` next to the config through `logFile` (background
+    appends, never throws, nothing in demo mode). `act(text, req, kind)` is `log()` plus the `activity`
+    list (last 300 actions and alarm changes, `GET /api/log`); pass `req` so the line says which screen
+    it came from. The 1 s timer near the end logs alarm changes. Never log a password or a token.
+  - Every POST goes through `crossSite()` (403 when `Origin` isn't this host, or `Sec-Fetch-Site` says
+    another site) and must be `application/json` (415). Every `fetch` POST in the pages sends that
+    header: keep it on new ones. `readBody()` rejects bad JSON (400) and oversize (413) through
+    `httpError()`. `page()` sets `frame-ancestors 'self'` on Control and Settings only.
+  - `cfg.drives.loads` (1–9, default 9; `loadCount()`): the Format dialog wraps the next load there and
+    `formatPlan()` refuses a higher one. `snapshot().format.loads`.
+  - The day's plan: `POST /api/plan` from loopback only (`isLocal()`), kept in memory by `setPlan()`,
+    read through `planInfo()` (`stale` once the sender stops). `formatPlan()` adds warnings with keys
+    `plan-hold:…`, `plan-load:…`, `plan-unknown:…`; they are acknowledged like the others and never
+    block. The sender is `../airtable-sync/sync.js`. Don't confuse it with the local `plan` in
+    `formatRoute()`, which is the load check.
+  - `runCommand(b, req)` reports targets it can't find; `/api/arm`, `/api/bypass`, `/api/show` answer
+    with the new state.
+  In the pages: `index.html` builds tiles once (`tileShell()`) and patches them (`paint()`), so CSS
+  animations keep running; `control.html` has `planLine()`, `loadActivity()` and the Format dialog's
+  `#fmtSum` line (set in `checkFmt()`).
 - `REAL_KIT_CHECKS.md`: the between-shows checklist for the real kit (items 1–6 and the v2 checks).
   Add to it whenever something can only be confirmed on real hardware.
 - `config.example.json`: config template (`configVersion: 3`). The user's real `config.json` is not in git.

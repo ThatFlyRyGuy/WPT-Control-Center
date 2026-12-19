@@ -3,6 +3,19 @@
 For WPT engineering. Written 2026-12-19 from the Engineering base as it stands today and from
 Record Monitor v3.0. Nothing in Airtable was changed to write this; it was read only.
 
+## What is built now
+
+| | What | Where | State |
+|---|---|---|---|
+| A | Today's record day on the Control page; source labels from the tape list; the Format dialog offers today's load | `airtable-sync/` + the WPT edition of the monitor | Built. Tested against a mock Airtable and the monitor in demo mode. Not yet run against the real base. |
+| B | Format warns when the drives still hold a day that is not marked offloaded, or when Airtable could not be checked | the same | Built, same testing. A warning you tick, never a block. |
+| C | A `Record monitor` row in Monitors (State, Last polled, Problem); optionally today's Offload from `Not yet` to `Recording` | `airtable-sync/` | Built, same testing. The second part is off by default. |
+| D | A record report for each day | — | Not built. It needs the monitor to read each deck's clip list (item 3.3 in the file for Kyle). |
+| E | Firmware into the Devices inventory | — | Not built. |
+
+To start: `airtable-sync/README.md`. The first step there changes nothing (`--once --dry-run`).
+The only change needed in Airtable is one new row in Monitors, which `node sync.js --setup` adds.
+
 ## The short version
 
 The monitor and the Engineering base already describe the same things from two sides. Airtable
@@ -90,7 +103,7 @@ names, start and end timecode, duration, room left, and any alarms during the re
 checks the copy against it. The offload report then has something to be compared with.
 
 **What it needs.** A new table (Record log) linked to Record days, and the monitor has to learn to
-write the report first. That part is item 2.4 in the recommendations for Kyle.
+write the report first. That part is item 3.3 in the recommendations for Kyle.
 
 ### E. Inventory facts (write, small)
 
@@ -105,10 +118,11 @@ field in Devices up to date, and flag a deck whose firmware differs from the res
 | **2. Built into the monitor** | Kyle adds an optional Airtable module. | Everything, including B. One program. | It is a change to the program that runs the decks, so it waits for Kyle and for testing. |
 | **3. Airtable automations with a webhook** | The monitor posts "recording started" to a web address Airtable gives you; an automation in Airtable updates the rows. | No token on the PC. The rules live in Airtable where you can edit them. | Write only: it cannot do A or B. Uses automation runs. |
 
-**Recommendation.** Start with option 1 for A and C. It proves the idea on the next run without
-touching the program that runs the decks. Ask Kyle for option 2 for B and D; Part 6 of the
-recommendations file tells him what it needs. Keep option 3 in mind for alarms (a message when a
-deck stops), which is item 2.6 there.
+**What was done.** Option 1, for A, B and C: `airtable-sync/` is that script. B needed a small door
+in the monitor (it accepts the day's plan from a program on its own PC and uses it in the Format
+load check), which is in the WPT edition and is described to Kyle as Part 7 of the file for him, in
+neutral terms, so he can take it upstream. D still needs Kyle (item 3.3 there). Keep option 3 in
+mind for alarms (a message when a deck stops), which is item 3.5 there.
 
 ## What has to be true
 
@@ -138,9 +152,9 @@ deck stops), which is item 2.6 there.
 
 ## Changes this would need in Airtable
 
-None for A and B. For the rest, small additions, which I can make when you say so:
+None for A and B. For the rest, small additions:
 
-- Monitors: one new row, "Record monitor".
+- Monitors: one new row, "Record monitor". `node sync.js --setup` adds it (needed for C).
 - Record days: optional fields "Rolled at" and "Stopped at" (filled by the monitor).
 - A new table, Record log, linked to Record days (for D).
 - Tape assignments or Devices: a field that says which deck holds which tape, if it is not simply

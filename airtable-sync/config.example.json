@@ -1,0 +1,32 @@
+{
+  "monitorUrl": "http://127.0.0.1:3000",
+  "airtable": {
+    "baseId": "appXXXXXXXXXXXXXX",
+    "tokenFile": "airtable-token.txt"
+  },
+  "run": "",
+  "dayStartsAt": "06:00",
+  "pullMinutes": 15,
+  "heartbeatMinutes": 10,
+  "labels": {
+    "set": true,
+    "onlyWhenStopped": true,
+    "clearUnassigned": false,
+    "tapeToDeck": {}
+  },
+  "showName": {
+    "set": false,
+    "template": "{show}"
+  },
+  "status": {
+    "heartbeat": true,
+    "markRecording": false
+  },
+  "tables": {
+    "recordDays": { "table": "Record days", "fields": { "name": "Record day", "run": "Run", "dayNo": "Day no", "date": "Date", "show": "Show", "plan": "Record plan", "load": "Tape load", "offload": "Offload" } },
+    "plans": { "table": "Record plans", "fields": { "name": "Plan" } },
+    "loads": { "table": "Tape loads", "fields": { "name": "Load" } },
+    "tapes": { "table": "Tape assignments", "fields": { "tapeNo": "Tape no", "plan": "Record plan", "records": "Records" } },
+    "monitors": { "table": "Monitors", "row": "Record monitor", "fields": { "name": "Name", "state": "State", "lastPolled": "Last polled", "problem": "Problem" } }
+  }
+}

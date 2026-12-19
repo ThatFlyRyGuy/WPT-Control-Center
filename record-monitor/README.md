@@ -20,10 +20,39 @@ This is version **3.0**. The number is next to the title on every page, in the s
 bar and first line, at the top of each EDL .txt, and in Settings → Advanced (with the Node.js and
 ATEM library versions).
 
-## WPT theme (this copy)
+## WPT edition (this copy)
 
-This copy is v3.0 with the WPT look: navy field, WPT blue and red, the WPT logo in the header, and
-Poppins for the title, tabs, headings and buttons. Nothing in behaviour differs from v3.0.
+This copy is Kyle's v3.0 at his commit `3693b07` (item 6: ISO deck states and the timecode check)
+with the WPT look and the changes below. Settings → Advanced → Version says "WPT edition 1".
+
+**What it adds to v3.0**
+
+- **Only the monitor's own pages can send commands.** Record, Stop, Format and every other change
+  is refused when it comes from a web page on another site (a browser on the show network could
+  otherwise be made to send one without anyone seeing). Scripts on the network still work if they
+  send JSON (`Content-Type: application/json`). Control and Settings can't be shown inside another
+  site's page.
+- **A log on disk.** Everything the server window shows also goes to `logs\monitor_<date>.log` next
+  to `config.json`. Commands, arm, bypass, EDL start and stop, renames and settings saves say which
+  screen they came from, and alarm changes are logged ("ALARM OFFLINE: HD 07", "Back to normal").
+  The Control page lists them under **Activity**, the same on every screen. Not in demo mode.
+- **Format dialog.** The load check and its tick box sit above the list of drives. Devices that
+  can't be formatted now (recording, offline, no media) are counted in one line, not listed one per
+  row. Beside the Format button, one line says what it will do ("Erases 3 drives on 3 devices") or
+  the one thing still in its way. Every safety check is as it was.
+- **Sets of drives.** Settings → Drive names → **Sets of drives**: how many loads the show carries
+  (default 9). The Format dialog goes back to Load 1 after the last set, and a higher load is refused.
+- **Monitor page.** Alarm tiles flash (in v3.0 only the banner did), a device's name is never cut
+  short on a narrow screen, and bypassed devices are counted in the banner in every state.
+- **Honest errors.** A request that isn't JSON or is too big is refused, not run with nothing in
+  it; a device that isn't there any more is reported, not skipped.
+- **The day's plan (optional).** With the Airtable sync running on this PC (`airtable-sync` in this
+  repo), the Control page shows today's record day, the Format dialog offers today's load, and
+  Format warns when the drives still hold a day that isn't marked offloaded. Warnings are ticked like
+  the others; they never block. Without the sync nothing changes.
+
+**The look**: navy field, WPT blue and red, the WPT logo in the header, and Poppins for the title,
+tabs, headings and buttons.
 
 - The theme is one stylesheet, `public/assets/wpt.css`, loaded after each page's own styles. Remove
   the `<link rel="stylesheet" href="/assets/wpt.css">` line from a page and it looks as it did.

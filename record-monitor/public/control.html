@@ -81,6 +81,7 @@
   .planline b { color: var(--text); font-family: var(--sans); font-size: 13px; }
   .planline .tag { font: 700 10px var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
   .planline .bad { color: var(--warn); font-weight: 700; }
+  .planline .from { color: var(--dim); }
   .fmtfoot { margin-right: auto; display: grid; gap: 2px; }
   #fmtSum { font: 700 13px var(--sans); color: var(--text); }
   #fmtSum.no { color: var(--warn); }
@@ -823,7 +824,7 @@ function planLine() {
       if (d.note) parts.push(esc(d.note));
     } else if (!p.problem) parts.push('no record day today');
     for (const h of p.holds || []) parts.push(`<span class="bad">Load ${h.load} still holds ${esc(h.day)} (${esc(h.status)})</span>`);
-    html = parts.join(' ');
+    html = parts[0] + ' ' + parts.slice(1).join(' <span class="from">·</span> ');
   }
   if (html === planHtml) return;
   planHtml = html; el.hidden = !html; el.innerHTML = html;

@@ -1,17 +1,18 @@
 # WPT Control Center
 
-WPT's copy of the Record Monitor that runs the tape decks on the flypack Engineering PC, with the
-review and plans that go with it.
+WPT's copy of the Record Monitor that runs the tape decks on the flypack Engineering PC, the helper
+that joins it to the Airtable Engineering base, and the review that goes back to Kyle.
 
 | Folder | What it is |
 |---|---|
-| `record-monitor/` | **The WPT-branded Record Monitor.** Kyle's v3.0.0 with the WPT look. Same behaviour. |
-| `docs/KYLE_RECOMMENDATIONS.md` | The review, written as a work plan for Kyle and his Claude: safety, workflow, layout, features, code. |
-| `docs/AIRTABLE_INTEGRATION.md` | How the monitor and the Engineering base can be joined, in plain terms, with options and open questions. |
-| `docs/screenshots/` | The pages before and after the WPT theme. |
-| `archive/` | Kyle's v3.0.0 exactly as received, and the original zip. See `archive/SOURCE.md`. |
+| `record-monitor/` | **The WPT edition of the Record Monitor.** Kyle's v3.0 (his commit `3693b07`) with the WPT look, safer controls, a log on disk and a clearer Format dialog. |
+| `airtable-sync/` | **The Airtable sync.** A small script that runs beside the monitor: today's record day and deck labels in, live status out. Start with its `README.md`. |
+| `docs/KYLE_RECOMMENDATIONS.md` | The review of Kyle's version, written as a work plan for Kyle and his Claude. Nothing in it is specific to WPT. |
+| `docs/AIRTABLE_INTEGRATION.md` | How the monitor and the Engineering base fit together, what is built, and the open questions. |
+| `docs/screenshots/` | The pages before and after. |
+| `archive/` | Kyle's version exactly as received (both copies). See `archive/SOURCE.md`. |
 
-## Trying the WPT version (Windows)
+## Trying the WPT edition (Windows)
 
 Needs Node.js 18.15 or newer. Open the `record-monitor` folder in File Explorer, click the address
 bar, type `cmd`, press Enter, then:
@@ -24,19 +25,31 @@ Open http://localhost:3000 in a browser. Demo mode simulates the decks and the s
 no real device. Everything else about running it is in `record-monitor/README.md`.
 
 To use it on the Engineering PC, copy the existing `config.json` and `runtime-state.json` from the
-current install into the `record-monitor` folder. The theme does not change either file.
+current install into the `record-monitor` folder. Do it between shows, and work through section 10
+of `record-monitor/REAL_KIT_CHECKS.md` before a show relies on it.
 
-## What differs from Kyle's v3.0.0
+## What differs from Kyle's v3.0
 
-Only the look. The full list:
+The full list is in `record-monitor/README.md` under "WPT edition". In short:
 
-- `public/assets/` (new): `wpt.css`, the WPT logo and icon, and the Poppins and JetBrains Mono
-  fonts with their licences.
-- `public/index.html`, `control.html`, `settings.html`: a link to the stylesheet and icon, the logo
-  in the header, and on the Control page class names in place of four inline button colours.
-- `server.js`: one new read-only route, `/assets/…`, that serves that folder.
-- `config.example.json`: the default title is `RECORD MONITOR` (the logo supplies "WPT").
-- `README.md` and `CLAUDE.md`: a section each describing the above.
+- The WPT look (`public/assets/`: stylesheet, logo, bundled fonts).
+- Commands are only accepted from the monitor's own pages, or from a script that sends JSON.
+- A log file of everything, with which screen each command came from, and alarm changes; shown on
+  the Control page under Activity.
+- Format dialog: the load check on top, one line saying what Format will erase or what is in its way.
+- Sets of drives: the load number goes back to 1 after the last set.
+- Monitor page: alarm tiles flash, names are never cut short, bypassed devices are always counted.
+- The day's plan from Airtable on the Control page and in the Format load check (with the sync).
 
-Checked on 2026-12-19: demo mode, a fresh install with no config, and the real device drivers
-against the mock decks on this machine (record, stop). Not checked on the real kit.
+Format keeps every safety check it had. The switcher side is still read-only.
+
+## What was checked, and what was not
+
+Checked on 2026-12-19, on a Linux machine with Node 22: demo mode; a fresh install with no config;
+the real device drivers against the mock decks on that machine (record, stop, format, a settings
+save); every page in a headless browser with no errors; the sync script's tests against a mock
+Airtable (`node --test` in `airtable-sync/`).
+
+Not checked: anything on Windows, anything on the real decks, TASCAM, switcher or drives, and the
+sync against the real Airtable base. The first real steps are `node sync.js --once --dry-run`
+(changes nothing) and section 10 of the real-kit checklist.

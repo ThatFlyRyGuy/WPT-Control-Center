@@ -147,6 +147,32 @@ decks recording, the switcher cutting, logging started.
       and off, re-entry if it has a second M/E, SuperSource if it's used.
 - [ ] The monitor stays connected for a full show alongside ATEM Software Control and Companion.
 
+## 10. WPT edition (this copy only)
+
+Tested in demo mode and against the mocks. Between shows, on the Engineering PC:
+
+- [ ] Settings → Advanced → Version says **WPT edition 1**.
+- [ ] From a second screen (a tablet or another PC on the show network): Arm / Disarm on the Monitor
+      page, a rename and a source label on the Control page, and a Settings save all still work.
+- [ ] Record and Stop on one deck with blank media from that second screen. Control page → **Activity**
+      shows both lines with that screen's address, on both screens.
+- [ ] `logs\monitor_<date>.log` exists next to `config.json` and holds the same lines, with no
+      password in it (search it for the TASCAM password).
+- [ ] Unplug a deck's network cable for 10 seconds: Activity shows **ALARM OFFLINE: HD xx** (or WARNING
+      when disarmed) and **Back to normal**.
+- [ ] A deck in alarm on the Monitor page: its tile flashes, and on a phone its name is shown in full.
+- [ ] Bypass one device: the banner shows **1 BYPASSED: name** while another device is in alarm.
+- [ ] Settings → Drive names → **Sets of drives** = the number of loads carried. Open Format (blank
+      drives only): after the last load it offers Load 1, and + goes round.
+- [ ] Format dialog with the whole kit selected while most decks record: the load check is visible
+      without scrolling, recording decks are counted in one line, and the line beside Format says what
+      it will erase.
+- [ ] With the Airtable sync running (`airtable-sync\README.md`, start with `--once --dry-run`): the
+      Control page shows today's record day; the labels land on the right decks; the Format dialog
+      offers today's load and warns about a load that isn't marked offloaded.
+- [ ] Stop the sync: after about 40 minutes the Control page says the plan hasn't been heard from,
+      and Format warns that the offload status couldn't be checked. The monitor is otherwise unchanged.
+
 ---
 
 ## What to send back

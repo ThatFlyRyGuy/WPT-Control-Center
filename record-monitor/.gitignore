@@ -19,3 +19,6 @@ tools/runtime-state.json
 
 node_modules/
 captures/
+
+# The monitor's own log (WPT edition)
+logs/

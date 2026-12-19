@@ -1,0 +1,13 @@
+{
+  "name": "record-monitor-airtable-sync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hands the day's plan from Airtable to the Record Monitor, and the monitor's status to Airtable",
+  "scripts": {
+    "start": "node sync.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18.15"
+  }
+}
