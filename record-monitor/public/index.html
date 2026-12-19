@@ -44,6 +44,7 @@
 
   #banner { padding: 14px 20px; font-weight: 800; font-size: 22px; letter-spacing: .06em; display: flex; gap: 14px; align-items: baseline; }
   #banner .sub { font-weight: 600; font-size: 15px; letter-spacing: .02em; opacity: .85; }
+  #banner .byp { font-weight: 700; font-size: 13px; letter-spacing: .08em; margin-left: auto; padding: 3px 9px; border: 1px solid currentColor; border-radius: 4px; white-space: nowrap; }
   #banner.ok { background: #0f2a1c; color: #5ff0a0; border-bottom: 1px solid #1c4a32; }
   #banner.warn { background: #2a2108; color: var(--warn); border-bottom: 1px solid #4d3b0a; }
   #banner.alarm { background: var(--alarm); color: var(--alarm-ink); animation: flash 1s steps(1) infinite; }
@@ -55,9 +56,9 @@
   .grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); }
 
   .tile { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 12px 10px; display: flex; flex-direction: column; gap: 8px; min-height: 168px; overflow: hidden; }
-  .tile .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .tile .top { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
   .name { font-weight: 800; font-size: 18px; letter-spacing: .04em; display: flex; align-items: center; gap: 7px; min-width: 0; }
-  .name .nt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .name .nt { overflow-wrap: anywhere; min-width: 0; line-height: 1.15; }
   .name .vin { flex: none; }
   .rem, .row > span { white-space: nowrap; }
   .src { font: 700 12px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: #9fb3d1; margin-top: -4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 14px; }
@@ -108,7 +109,7 @@
     header { flex-wrap: wrap; padding: 10px 16px; } .tabs a { padding: 8px 12px; font-size: 12px; } .clock { font-size: 16px; } .pill { display: none; }
     #banner { font-size: 17px; padding: 12px 16px; flex-direction: column; gap: 2px; } main { padding: 12px 16px; }
     .grid { grid-template-columns: repeat(2, 1fr); } .tc { font-size: 21px; } .name { font-size: 15px; }
-    .tile { min-height: 0; padding: 10px; gap: 6px; } .row > span:last-child { display: none; } .rem { white-space: nowrap; font-size: 14px; }
+    .tile { min-height: 0; padding: 10px; gap: 6px; } .row > span:last-child { display: none; } .rem { white-space: nowrap; font-size: 14px; } #banner .byp { margin-left: 0; }
   }
 </style>
 <link rel="icon" type="image/svg+xml" href="/assets/wpt-icon.svg">
@@ -149,21 +150,35 @@ const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 
 let vtitles = {}, swLetter = 'V', swWord = 'vMix input';
 const vtitle = n => n != null ? (vtitles[n] || `${swWord} ${n}`) : '';
-function tileHtml(d, W, pgm) {
-  const onPgm = d.src != null && pgm.includes(d.src);
-  const cls = ['tile', d.level, d.recording && d.online ? 'rec' : '', !d.online ? 'offline' : '', onPgm ? 'pgm' : ''].join(' ');
-  const remCls = d.remainingSec == null ? '' : d.remainingSec / 60 < W.criticalRemainingMinutes ? 'crit' : d.remainingSec / 60 < W.lowRemainingMinutes ? 'low' : '';
-  const issues = d.bypassed ? 'BYPASSED' : d.issues.join(' · ');
-  const sub = !d.online ? (d.error || 'no connection') : (d.detail || d.model || '');
-  return `<div class="${cls}" data-id="${esc(d.id)}">
-    <div class="top"><span class="name"><span class="nt" title="${esc(d.name)}">${esc(d.name)}</span>${d.src != null ? `<span class="vin" title="${esc(swWord)}">${swLetter}${d.src}</span>` : ''}</span><span class="badge">${esc(d.stateLabel)}</span></div>
-    <div class="src${d.label ? '' : ' from-vmix'}">${esc(d.label || vtitle(d.src))}</div>
-    <div class="tc">${esc(d.timecode || '--:--:--:--')}</div>
-    <div class="row"><span><span class="lbl">Remain</span> <span class="rem ${remCls}">${fmtRem(d.remainingSec)}</span></span><span>${esc(d.remainingNote)}</span></div>
-    <div class="detail">${esc(d.host)}${sub ? ' · ' + esc(sub) : ''}</div>
-    <div class="issues">${esc(issues)}</div>
-    <button class="bypass-btn" data-bypass="${esc(d.id)}" data-on="${d.bypassed ? 0 : 1}">${d.bypassed ? 'Restore' : 'Bypass'}</button>
+// Tiles are built once and then updated in place: only what changed is touched, so the alarm flash and
+// the REC dot keep their rhythm, a tile under the mouse or a finger stays put, and text can be selected.
+const tiles = new Map();
+let shape = '';
+const tileShell = d => `<div class="tile" data-id="${esc(d.id)}">
+    <div class="top"><span class="name"><span class="nt"></span><span class="vin" hidden></span></span><span class="badge"></span></div>
+    <div class="src"></div>
+    <div class="tc"></div>
+    <div class="row"><span><span class="lbl">Remain</span> <span class="rem"></span></span><span class="note"></span></div>
+    <div class="detail"></div>
+    <div class="issues"></div>
+    <button class="bypass-btn" data-bypass="${esc(d.id)}"></button>
   </div>`;
+function paint(t, d, W, pgm) {
+  const put = (k, el, prop, v) => { if (t.was[k] !== v) { t.was[k] = v; el[prop] = v; } };
+  const onPgm = d.src != null && pgm.includes(d.src);
+  const remCls = d.remainingSec == null ? '' : d.remainingSec / 60 < W.criticalRemainingMinutes ? 'crit' : d.remainingSec / 60 < W.lowRemainingMinutes ? 'low' : '';
+  const sub = !d.online ? (d.error || 'no connection') : (d.detail || d.model || '');
+  put('cls', t.el, 'className', ['tile', d.level, d.recording && d.online ? 'rec' : '', !d.online ? 'offline' : '', onPgm ? 'pgm' : ''].join(' '));
+  put('name', t.nt, 'textContent', d.name);
+  put('vin', t.vin, 'textContent', d.src != null ? swLetter + d.src : ''); put('vinh', t.vin, 'hidden', d.src == null); put('vint', t.vin, 'title', swWord);
+  put('badge', t.badge, 'textContent', d.stateLabel);
+  put('srcc', t.src, 'className', 'src' + (d.label ? '' : ' from-vmix')); put('src', t.src, 'textContent', d.label || vtitle(d.src));
+  put('tc', t.tc, 'textContent', d.timecode || '--:--:--:--');
+  put('remc', t.rem, 'className', 'rem ' + remCls); put('rem', t.rem, 'textContent', fmtRem(d.remainingSec));
+  put('note', t.note, 'textContent', d.remainingNote || '');
+  put('detail', t.detail, 'textContent', d.host + (sub ? ' · ' + sub : ''));
+  put('issues', t.issues, 'textContent', d.bypassed ? 'BYPASSED' : d.issues.join(' · '));
+  put('btn', t.btn, 'textContent', d.bypassed ? 'Restore' : 'Bypass'); put('btnon', t.btn.dataset, 'on', d.bypassed ? '0' : '1');
 }
 
 function render(s) {
@@ -187,20 +202,35 @@ function render(s) {
   e.textContent = bad ? `EDL ${s.edl.count} NOT SAVING` : lw ? `EDL ${s.edl.count} · ${s.edl.line.what === 'decks' ? 'WAITING FOR DECKS' : 'CHECK LINE TC'}` : `EDL ${s.edl.count}`;
   e.title = bad ? `Not saving: ${bad}` : lw ? `Line TC: ${lw}` : '';
 
-  const b = $('banner'), sm = s.summary;
-  if (!s.armed) { b.className = 'idle'; b.innerHTML = `DISARMED <span class="sub">Not-recording alarms are muted · ${sm.recording}/${sm.active} recording</span>`; }
-  else if (sm.alarms.length) { b.className = 'alarm'; b.innerHTML = `${sm.alarms.length} DEVICE${sm.alarms.length > 1 ? 'S' : ''} IN ALARM <span class="sub">${sm.alarms.map(esc).join(' · ')}</span>`; }
-  else if (sm.warns.length) { b.className = 'warn'; b.innerHTML = `ALL ${sm.recording} RECORDING — CHECK <span class="sub">${sm.warns.map(esc).join(' · ')}</span>`; }
-  else { b.className = 'ok'; b.innerHTML = `ALL ${sm.recording} RECORDING <span class="sub">${sm.total - sm.active ? (sm.total - sm.active) + ' bypassed' : ''}</span>`; }
+  // the banner; devices left out of the alarms (bypassed) are counted in every state, not only when all is well
+  const b = $('banner'), sm = s.summary, off = s.devices.filter(d => d.bypassed);
+  const byp = off.length ? `<span class="byp" title="Left out of every alarm: ${esc(off.map(d => d.name).join(', '))}">${off.length} BYPASSED${off.length <= 3 ? ': ' + esc(off.map(d => d.name).join(', ')) : ''}</span>` : '';
+  let cls, html;
+  if (!s.armed) { cls = 'idle'; html = `DISARMED <span class="sub">Not-recording alarms are muted · ${sm.recording}/${sm.active} recording</span>`; }
+  else if (sm.alarms.length) { cls = 'alarm'; html = `${sm.alarms.length} DEVICE${sm.alarms.length > 1 ? 'S' : ''} IN ALARM <span class="sub">${sm.alarms.map(esc).join(' · ')}</span>`; }
+  else if (sm.warns.length) { cls = 'warn'; html = `ALL ${sm.recording} RECORDING — CHECK <span class="sub">${sm.warns.map(esc).join(' · ')}</span>`; }
+  else { cls = 'ok'; html = `ALL ${sm.recording} RECORDING`; }
+  html += byp;
+  if (b.className !== cls) b.className = cls;
+  if (b._html !== html) { b._html = html; b.innerHTML = html; }
 
   const se = $('setErr');
   se.hidden = !s.settingsError; se.title = s.settingsError ? `config.json: ${s.settingsError}. The changes are live, and are saved as soon as the file can be written.` : '';
   const groups = {};
   s.devices.forEach(d => (groups[d.group || 'Devices'] ||= []).push(d));
-  if (!s.devices.length) { $('main').innerHTML = '<div class="group-h">No devices yet: add them on the <a href="/settings" style="color:inherit">Settings</a> page.</div>'; return; }
+  const now = JSON.stringify(Object.entries(groups).map(([g, list]) => [g, list.map(d => d.id)]));
+  if (now !== shape) { // devices added, removed, moved or regrouped: build the tiles again
+    shape = now; tiles.clear();
+    if (!s.devices.length) { $('main').innerHTML = '<div class="group-h">No devices yet: add them on the <a href="/settings" style="color:inherit">Settings</a> page.</div>'; return; }
+    $('main').innerHTML = Object.entries(groups).map(([g, list]) =>
+      `<div class="group-h">${esc(g)} · ${list.length}</div><div class="grid ${esc(g.toLowerCase())}">${list.map(tileShell).join('')}</div>`).join('');
+    for (const el of $('main').querySelectorAll('.tile')) {
+      const q = c => el.querySelector(c);
+      tiles.set(el.dataset.id, { el, was: {}, nt: q('.nt'), vin: q('.vin'), badge: q('.badge'), src: q('.src'), tc: q('.tc'), rem: q('.rem'), note: q('.note'), detail: q('.detail'), issues: q('.issues'), btn: q('.bypass-btn') });
+    }
+  }
   const pgm = v.configured && v.online ? v.program : [];
-  $('main').innerHTML = Object.entries(groups).map(([g, list]) =>
-    `<div class="group-h">${esc(g)} · ${list.length}</div><div class="grid ${esc(g.toLowerCase())}">${list.map(d => tileHtml(d, s.warnings, pgm)).join('')}</div>`).join('');
+  for (const d of s.devices) { const t = tiles.get(d.id); if (t) paint(t, d, s.warnings, pgm); }
 }
 
 function connect() {
@@ -217,14 +247,14 @@ $('arm').onclick = () => {
   if (!state) return;
   const next = !state.armed;
   if (!next && !confirm('Disarm? Devices that stop recording will no longer raise an alarm.')) return;
-  fetch('/api/arm', { method: 'POST', body: JSON.stringify({ armed: next }) });
+  fetch('/api/arm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ armed: next }) });
 };
 $('main').onclick = e => {
   const btn = e.target.closest('[data-bypass]'); if (!btn) return;
   const on = btn.dataset.on === '1', id = btn.dataset.bypass;
   const name = state?.devices.find(d => d.id === id)?.name || id;
   if (on && !confirm(`Bypass ${name}? It will be ignored by all alarms until restored.`)) return;
-  fetch('/api/bypass', { method: 'POST', body: JSON.stringify({ id, bypass: on }) });
+  fetch('/api/bypass', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, bypass: on }) });
 };
 const setSound = v => { soundOn = v; $('sound').textContent = v ? 'Sound on' : 'Sound off'; $('sound').classList.toggle('on', v); try { localStorage.setItem('rm-sound', v ? '1' : '0'); } catch {} };
 setSound(soundOn);

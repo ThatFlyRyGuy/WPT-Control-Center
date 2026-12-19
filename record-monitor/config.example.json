@@ -47,6 +47,7 @@
     "recordStart": null
   },
   "drives": {
+    "loads": 9,
     "exfat": "DCK{drive}_LOAD{load}",
     "hfs": "Deck{drive}_Load{load}"
   },

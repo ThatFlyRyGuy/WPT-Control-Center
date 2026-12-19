@@ -148,7 +148,42 @@ const RUNTIME = path.join(CFG_DIR, 'runtime-state.json');
 const BACKUP = path.join(CFG_DIR, 'config.backup.json');
 const PROFILES = path.join(CFG_DIR, 'profiles');
 
-const log = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a);
+// Everything the window shows also goes to logs/monitor_<date>.log next to the config (not in demo mode, which
+// writes nothing but EDL logs). Written in the background, one append at a time. log() is called from the cut
+// path, so nothing here may throw: a failed write is noted once in the window and the lines are dropped.
+const LOG_DIR = path.join(CFG_DIR, 'logs');
+const logFile = {
+  q: [], busy: false, dir: false, error: '',
+  name(d = new Date()) { return path.join(LOG_DIR, `monitor_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.log`); },
+  stamp(d = new Date()) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${d.toTimeString().slice(0, 8)}`; },
+  add(text) { if (DEMO || this.q.length > 5000) return; this.q.push(`${this.stamp()} ${text}\r\n`); this.pump(); },
+  fail(e) { if (!this.error) console.log(new Date().toTimeString().slice(0, 8), `Log file: can't write to ${LOG_DIR} (${e.code || e.message}). The monitor carries on without it.`); this.error = e.code || e.message; },
+  pump() {
+    if (this.busy || !this.q.length) return;
+    this.busy = true;
+    const text = this.q.splice(0).join('');
+    const done = e => { if (e) this.fail(e); else this.error = ''; this.busy = false; this.pump(); };
+    const write = () => fs.appendFile(this.name(), text, done);
+    if (this.dir) return write();
+    fs.mkdir(LOG_DIR, { recursive: true }, e => { if (e) return done(e); this.dir = true; write(); });
+  },
+  flushSync() { if (!this.q.length) return; try { fs.mkdirSync(LOG_DIR, { recursive: true }); fs.appendFileSync(this.name(), this.q.splice(0).join('')); } catch {} },
+};
+const log = (...a) => {
+  console.log(new Date().toTimeString().slice(0, 8), ...a);
+  try { logFile.add(a.map(String).join(' ')); } catch {}
+};
+// What people did (and from which screen) and what the alarms did: the last 300, for the Control page
+// (GET /api/log). act() also writes the line to the window and the log file.
+const activity = [];
+const callerOf = req => { const a = String((req && req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, ''); return !a ? '' : a === '127.0.0.1' || a === '::1' ? 'this PC' : a; };
+const isLocal = req => callerOf(req) === 'this PC';
+function act(text, req, kind = 'action') {
+  const from = req ? callerOf(req) : '';
+  activity.push({ at: Date.now(), kind, text, from });
+  if (activity.length > 300) activity.shift();
+  log(`${text}${from ? ` (from ${from})` : ''}`);
+}
 const pad = (n, w = 2) => String(n).padStart(w, '0');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const secToTc = (s, fps) => {
@@ -183,7 +218,7 @@ const DEFAULTS = {
   tsl: { port: 40001, version: 'auto', tally31: 1, side: 'any', color: 'red', from: '', longestDissolve: 5 },
   atem: { host: '', port: 9910, me: 1, reentry: true, superSource: true, keyComments: false },
   edl: { fps: 29.97, dropFrame: null, folder: 'edl', splitAt999: false, recordStart: null },
-  drives: { exfat: 'DCK{drive}_LOAD{load}', hfs: 'Deck{drive}_Load{load}' },
+  drives: { exfat: 'DCK{drive}_LOAD{load}', hfs: 'Deck{drive}_Load{load}', loads: 9 },
 };
 const DEVICE_TYPES = {
   hyperdeck: { label: 'HyperDeck', port: 9993, group: 'Video', fields: {} },
@@ -404,6 +439,7 @@ function validate(c) {
     if (worst && worst.n.length > FS_LIMIT[fsType])
       bad(P, `${label}: ${worst.d.name}'s drive would be ${worst.n} at Load 9, ${worst.n.length} characters; ${fsType} allows ${FS_LIMIT[fsType]}`);
   }
+  if (!(Number.isInteger(c.drives.loads) && c.drives.loads >= 1 && c.drives.loads <= 9)) bad(['drives', 'loads'], 'Sets of drives: 1 to 9');
   return errs;
 }
 
@@ -2290,7 +2326,7 @@ const TOP = { title: 'Title', showName: 'Show name', httpPort: 'HTTP port', poll
   'tsl.port': 'TSL port', 'tsl.version': 'TSL version', 'tsl.tally31': 'TSL 3.1 program tally', 'tsl.side': 'TSL 5.0 tally', 'tsl.color': 'TSL 5.0 program colour',
   'tsl.from': 'TSL only from', 'tsl.longestDissolve': 'Longest dissolve (seconds)', 'atem.host': 'ATEM IP address', 'atem.port': 'ATEM port',
   'atem.me': 'ATEM program M/E', 'atem.reentry': 'Follow M/E re-entry', 'atem.superSource': 'SuperSource as a box', 'atem.keyComments': 'Key comments in the .txt', 'edl.fps': 'Frame rate', 'edl.dropFrame': 'Drop frame', 'edl.folder': 'EDL folder',
-  'edl.splitAt999': 'EDL in 999-cut parts', 'edl.recordStart': 'EDL timeline start', 'drives.exfat': 'exFAT drive names', 'drives.hfs': 'HFS+ drive names' };
+  'edl.splitAt999': 'EDL in 999-cut parts', 'edl.recordStart': 'EDL timeline start', 'drives.exfat': 'exFAT drive names', 'drives.hfs': 'HFS+ drive names', 'drives.loads': 'Sets of drives (loads)' };
 const getPath = (o, k) => k.split('.').reduce((x, s) => x == null ? x : x[s], o);
 const showVal = (v, k = '') => k === 'edl.dropFrame' ? (v == null ? 'auto' : v ? 'on' : 'off') : k === 'switcher.type' ? SW_TYPES[v] || String(v)
   : v === true ? 'on' : v === false ? 'off' : v === null || v === undefined || v === '' ? '(none)' : String(v);
@@ -2782,6 +2818,7 @@ async function tryUnlock(req, res, pin) {
   if (!(await pinMatches(pin))) {
     if (++f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; log(`Settings: 5 wrong PINs from ${who}; that screen is locked out for a minute`); }
     pinFails.set(who, f);
+    act('Wrong PIN', req, 'bad');
     return [401, { error: f.until > Date.now() ? 'Wrong PIN. Too many tries: wait a minute.' : 'Wrong PIN', pin: true }];
   }
   pinFails.delete(who);
@@ -2799,8 +2836,9 @@ const snapshot = () => {
     sw: sw ? sw.info() : { configured: false, type: cfg.switcher.type, label: SW_TYPES[cfg.switcher.type] || '', field: srcField(), word: SRC_WORD[cfg.switcher.type] || '', range: SRC_RANGE[srcField()] || null, program: [], sources: [], changes: [] },
     edl: edl.info(),
     tcCheck: tcCheck.info(),
-    format: { templates: cfg.drives, limits: FS_LIMIT, lastLoad: runtime.lastLoad, lastLoadAt: runtime.lastLoadAt, lastWhen: whenText(runtime.lastLoadAt), lastFs: runtime.lastFs, allowed: cfg.allowFormat !== false },
+    format: { templates: cfg.drives, limits: FS_LIMIT, lastLoad: runtime.lastLoad, lastLoadAt: runtime.lastLoadAt, lastWhen: whenText(runtime.lastLoadAt), lastFs: runtime.lastFs, allowed: cfg.allowFormat !== false, loads: loadCount() },
     drives: loadSummary(),
+    plan: planInfo(),
     summary: {
       total: list.length, recording: active.filter(d => d.recording && d.online).length, active: active.length,
       alarms: list.filter(d => d.level === 'alarm').map(d => `${d.name} ${d.issues[0] || ''}`.trim()),
@@ -2814,13 +2852,44 @@ const snapshot = () => {
 const clients = new Set();
 setInterval(() => { const msg = `data: ${JSON.stringify(snapshot())}\n\n`; for (const r of clients) r.write(msg); }, 250);
 
-const readBody = req => new Promise(res => {
+// A body that's too big or isn't JSON is refused (413 / 400), not read as "nothing sent": a command with a
+// mangled body must never run as a command with no options.
+const httpError = (status, msg) => Object.assign(new Error(msg), { status });
+const readBody = req => new Promise((res, rej) => {
   let b = '', big = false;
   req.on('data', c => { if (b.length > 2e6) big = true; else b += c; });
-  req.on('end', () => { if (big) return res({}); try { const j = JSON.parse(b || '{}'); res(isObj(j) ? j : {}); } catch { res({}); } });
+  req.on('error', () => rej(httpError(400, 'the request was cut off')));
+  req.on('end', () => {
+    if (big) return rej(httpError(413, 'too much data sent (2 MB at most)'));
+    let j;
+    try { j = JSON.parse(b || '{}'); } catch { return rej(httpError(400, "the data sent isn't JSON")); }
+    if (!isObj(j)) return rej(httpError(400, 'the data sent must be a JSON object'));
+    res(j);
+  });
 });
+// Every POST changes something (record, stop, format, settings), so only this monitor's own pages and scripts
+// may send one. A web page on another site, open in a browser on the show network, can post to this address
+// without the user seeing anything; browsers name the page a request comes from (Origin), and say when it's
+// another site (Sec-Fetch-Site). A request that names another origin is refused. JSON is required too: a plain
+// HTML form on another site can't send that. Scripts (the Airtable helper, curl) send neither header and pass.
+function crossSite(req) {
+  const h = req.headers, site = h['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') return true;
+  if (h.origin != null) {
+    let host = null;
+    try { host = new URL(h.origin).host; } catch {}
+    if (!host || host.toLowerCase() !== String(h.host || '').toLowerCase()) return true;
+  }
+  return false;
+}
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
-const page = (res, f) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); fs.createReadStream(path.join(__dirname, 'public', f)).pipe(res); };
+// Control and Settings can't be shown inside another site's page (a frame with something drawn over the buttons);
+// the Monitor page can, for a dashboard or a multiviewer page.
+const page = (res, f) => {
+  const head = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+  if (f !== 'index.html') Object.assign(head, { 'Content-Security-Policy': "frame-ancestors 'self'", 'X-Frame-Options': 'SAMEORIGIN' });
+  res.writeHead(200, head); fs.createReadStream(path.join(__dirname, 'public', f)).pipe(res);
+};
 const redirect = (res, to) => { res.writeHead(302, { Location: to }); res.end(); };
 // The theme's files (public/assets: stylesheet, logo, fonts). Read-only, by name from a fixed list of
 // types, and only from that one folder (and its fonts folder): no other path can be reached through it.
@@ -2843,18 +2912,22 @@ function asset(req, res, url) {
 }
 const cleanText = (v, max) => String(v ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, max);
 
-async function runCommand(b) {
+async function runCommand(b, req) {
   const ACTIONS = ['record', 'stop', 'prefix', 'format'];
   if (!ACTIONS.includes(b.action)) throw new Error('unknown action');
   if (b.action === 'format' && b.confirm !== 'FORMAT') throw new Error('format needs confirmation');
   if (b.action === 'format' && cfg.allowFormat === false) throw new Error('formatting is turned off in Settings (Allow format)');
-  const targets = (b.targets || []).map(t => ({ t, d: devices.find(x => x.c.id === t.id) })).filter(x => x.d);
-  log(`COMMAND ${b.action.toUpperCase()} → ${targets.map(x => x.d.c.name).join(', ')}`);
-  return Promise.all(targets.map(({ t, d }) => {
+  const all = (Array.isArray(b.targets) ? b.targets : []).filter(isObj).map(t => ({ t, d: devices.find(x => x.c.id === t.id) }));
+  const targets = all.filter(x => x.d), missing = all.filter(x => !x.d);
+  act(`COMMAND ${b.action.toUpperCase()} → ${targets.map(x => x.d.c.name).join(', ') || 'no device'}`, req);
+  const results = await Promise.all(targets.map(({ t, d }) => {
     d.busy = (d.busy || 0) + 1; // a Settings save won't reconnect or remove a device mid-command
     return d.do(Object.assign({}, b, t)).then(msg => ({ id: d.c.id, name: d.c.name, ok: true, msg }), e => ({ id: d.c.id, name: d.c.name, ok: false, msg: e.message, formatted: !!e.formatted }))
-      .then(r => { d.busy--; log(`  ${r.name}: ${r.ok ? 'OK' : 'FAILED'} — ${r.msg}`); return r; });
+      .then(r => { d.busy--; if (r.ok) log(`  ${r.name}: OK — ${r.msg}`); else act(`  ${r.name}: FAILED — ${r.msg}`, null, 'bad'); return r; });
   }));
+  // a device the page asked for that isn't there any more (removed in Settings on another screen) is said, not skipped
+  for (const { t } of missing) { const id = cleanText(t.id, 40) || '?'; results.push({ id, name: id, ok: false, msg: 'no such device (was it removed in Settings? reload the page)' }); log(`  ${id}: no such device`); }
+  return results;
 }
 
 // ---------- Format: drive names and the load check ----------
@@ -2870,6 +2943,8 @@ function whenText(ts) {
   const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), diff = Math.round((day(now) - day(t)) / 86400000);
   return diff === 0 ? `today ${hm}` : diff === 1 ? `yesterday ${hm}` : `${t.getDate()} ${t.toLocaleString('en', { month: 'short' })} ${hm}`;
 }
+// how many sets of drives the show carries (Settings → Drive names → Loads): the load number wraps there
+const loadCount = () => { const n = Number(cfg.drives && cfg.drives.loads); return Number.isInteger(n) && n >= 1 && n <= 9 ? n : 9; };
 function formatPlan(b) {
   const fsType = b.filesystem === 'HFS+' ? 'HFS+' : 'exFAT', load = Number(b.load);
   const drives = [], problems = [];
@@ -2889,7 +2964,8 @@ function formatPlan(b) {
     const k = x.name.toLowerCase();
     if (k && seen.has(k)) problems.push(`${x.what}: same name as ${seen.get(k)} (${x.name})`); else seen.set(k, x.what);
   }
-  if (drives.length && !(Number.isInteger(load) && load >= 1 && load <= 9)) problems.push('Load must be 1 to 9');
+  const loads = loadCount();
+  if (drives.length && !(Number.isInteger(load) && load >= 1 && load <= loads)) problems.push(loads < 9 ? `Load must be 1 to ${loads} (this show carries ${loads} set${loads > 1 ? 's' : ''} of drives: Settings → Drive names)` : 'Load must be 1 to 9');
   const known = drives.filter(x => x.curLoad), warnings = [];
   const list = xs => xs.length <= 4 ? xs.map(x => `${x.what} (${x.cur})`).join(', ') : `${xs.slice(0, 3).map(x => x.what).join(', ')} and ${xs.length - 3} more`;
   const sig = xs => xs.map(x => `${x.what}=${x.cur}`).join('|');
@@ -2906,20 +2982,55 @@ function formatPlan(b) {
     const prev = known.filter(x => x.curLoad === last);
     if (prev.length) warnings.push({ key: `last:${last}:` + sig(prev), msg: `${prev.length === 1 ? '1 drive shows' : `${prev.length} drives show`} Load ${last}, the load formatted last (${whenText(runtime.lastLoadAt)}): ${list(prev)}. They may be the set that was just recorded on.` });
   }
+  // the day's plan from the production database, if a helper on this PC sends one (POST /api/plan): drives that
+  // still hold a day that isn't offloaded, a load that isn't the one planned for today, and a plan gone stale.
+  // Warnings like the others: they're acknowledged, they never block.
+  const pl = planInfo();
+  if (pl && drives.length) {
+    const src = pl.source;
+    if (pl.stale || pl.problem) warnings.push({ key: `plan-unknown:${pl.stale ? 'stale' : pl.problem}`, msg: `${src} couldn't be checked (${pl.problem || `last heard from ${whenText(pl.at)}`}), so it isn't known whether these drives have been offloaded.` });
+    else {
+      for (const h of pl.holds) {
+        const on = known.filter(x => x.curLoad === h.load);
+        if (on.length) warnings.push({ key: `plan-hold:${h.load}:${h.day}:${h.status}:` + sig(on), msg: `${src}: Load ${h.load} was recorded on ${h.day} and is marked "${h.status}", not offloaded. ${on.length === 1 ? '1 drive here shows' : `${on.length} drives here show`} Load ${h.load}: ${list(on)}.` });
+      }
+      if (pl.day && pl.day.load && Number.isInteger(load) && pl.day.load !== load) warnings.push({ key: `plan-load:${pl.day.load}:${load}`, msg: `${src} has Load ${pl.day.load} for ${pl.day.name || 'today'}, and this formats as Load ${load}.` });
+    }
+  }
   return { filesystem: fsType, load, drives, problems, warnings, unknown: drives.filter(x => x.cur && !x.curLoad).map(x => ({ what: x.what, cur: x.cur })) };
+}
+// The day's plan (optional). A helper running on this PC (the Airtable sync script, or anything else that
+// knows the schedule) posts it to /api/plan; the monitor only shows it and uses it in the Format load check.
+// Kept in memory only, and marked stale when the helper stops sending.
+let plan = null;
+const planText = (v, max = 60) => cleanText(v, max);
+function setPlan(b) {
+  if (b.clear) { plan = null; return; }
+  const day = isObj(b.day) ? b.day : null, n = v => { const x = Number(v); return Number.isInteger(x) && x >= 1 && x <= 9 ? x : null; };
+  plan = {
+    source: planText(b.source, 24) || 'The plan', at: Date.now(),
+    staleMs: Math.max(60, Math.min(86400, Number(b.staleAfterSec) || 1800)) * 1000,
+    problem: planText(b.problem, 160),
+    day: day ? { name: planText(day.name), show: planText(day.show, 80), date: planText(day.date, 10), plan: planText(day.plan), load: n(day.load), offload: planText(day.offload, 24), note: planText(day.note, 160) } : null,
+    holds: (Array.isArray(b.holds) ? b.holds : []).slice(0, 20).map(h => ({ load: n(h && h.load), day: planText(h && h.day), status: planText(h && h.status, 24) })).filter(h => h.load && h.day),
+  };
+}
+function planInfo() {
+  if (!plan) return null;
+  return { source: plan.source, at: plan.at, stale: Date.now() - plan.at > plan.staleMs, problem: plan.problem, day: plan.day, holds: plan.holds };
 }
 async function formatRoute(req, res, b) {
   if (!unlocked(req)) return json(res, 401, { error: 'Format needs the PIN', pin: true });
   if (b.confirm !== 'FORMAT') return json(res, 400, { error: 'format needs confirmation' });
   if (cfg.allowFormat === false) return json(res, 400, { error: 'formatting is turned off in Settings (Allow format)' });
-  const plan = formatPlan(b);
+  const plan = formatPlan(b); // (the load check; not the day's plan above)
   if (plan.problems.length) return json(res, 400, { error: `Not formatted: ${plan.problems.join('; ')}` });
   const ack = new Set(Array.isArray(b.ack) ? b.ack : []);
   if (plan.warnings.some(w => !ack.has(w.key))) {
-    log(`COMMAND FORMAT refused: the load check changed or wasn't acknowledged (${plan.warnings.map(w => w.key.split(':')[0]).join(', ')})`);
+    act(`COMMAND FORMAT refused: the load check changed or wasn't acknowledged (${plan.warnings.map(w => w.key.split(':')[0]).join(', ')})`, req, 'bad');
     return json(res, 409, { error: 'Not formatted: the load check found something to look at first', check: plan });
   }
-  const results = await runCommand(b);
+  const results = await runCommand(b, req);
   if (plan.drives.length && results.some(r => (r.ok || r.formatted) && plan.drives.some(x => x.id === r.id))) {
     runtime.lastLoad = plan.load; runtime.lastLoadAt = Date.now(); runtime.lastFs = plan.filesystem; saveRuntime();
     log(`Format: Load ${plan.load} (${plan.filesystem}) is now the load formatted last`);
@@ -3034,33 +3145,69 @@ const server = http.createServer(async (req, res) => {
     }
     if (url === '/api/state') return json(res, 200, snapshot());
     if (url.startsWith('/assets/')) return asset(req, res, url);
+    if (url === '/api/log') { // what was done, from where, and what the alarms did (newest last)
+      const n = Math.max(1, Math.min(300, parseInt(u.searchParams.get('n'), 10) || 100));
+      return json(res, 200, { lines: activity.slice(-n), file: DEMO ? '' : logFile.name(), fileError: logFile.error });
+    }
+    if (req.method === 'POST') {
+      if (crossSite(req)) {
+        act(`Refused: a POST to ${url} from another web page (${cleanText(req.headers.origin || req.headers['sec-fetch-site'] || '?', 80)})`, req, 'bad');
+        return json(res, 403, { error: 'Refused: this came from a page on another site, not from the monitor\'s own pages' });
+      }
+      if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return json(res, 415, { error: 'Send JSON (Content-Type: application/json)' });
+    }
     const b = req.method === 'POST' ? await readBody(req) : {};
     const sr = await settingsRoute(req, res, url, u.searchParams, b);
     if (sr === 'sent') return;
-    if (sr) return json(res, sr[0], sr[1]);
+    if (sr) {
+      if (req.method === 'POST' && url === '/api/settings' && sr[0] === 200 && sr[1] && sr[1].ok && !sr[1].nothing) act('Settings saved', req);
+      return json(res, sr[0], sr[1]);
+    }
     if (req.method === 'POST') {
-      if (url === '/api/arm') { runtime.armed = !!b.armed; saveRuntime(); log(`show ${runtime.armed ? 'ARMED' : 'DISARMED'}`); return json(res, 200, {}); }
-      if (url === '/api/bypass') { if (b.id) { if (b.bypass) runtime.bypass[b.id] = true; else delete runtime.bypass[b.id]; saveRuntime(); } return json(res, 200, {}); }
+      if (url === '/api/arm') {
+        const next = !!b.armed;
+        if (next !== runtime.armed) { runtime.armed = next; saveRuntime(); act(`Show ${next ? 'ARMED' : 'DISARMED'}`, req); }
+        return json(res, 200, { armed: runtime.armed });
+      }
+      if (url === '/api/bypass') {
+        const d = devices.find(x => x.c.id === b.id);
+        if (!d) return json(res, 404, { error: 'no such device' });
+        const next = !!b.bypass;
+        if (next !== !!runtime.bypass[d.c.id]) {
+          if (next) runtime.bypass[d.c.id] = true; else delete runtime.bypass[d.c.id];
+          saveRuntime(); act(`${d.c.name} ${next ? 'BYPASSED: left out of every alarm' : 'restored from bypass'}`, req);
+        }
+        return json(res, 200, { id: d.c.id, bypassed: next });
+      }
+      // the day's plan, from a helper on this PC only (see setPlan)
+      if (url === '/api/plan') {
+        if (!isLocal(req)) return json(res, 403, { error: 'The plan is only taken from a program on the monitor PC itself' });
+        const had = planInfo();
+        setPlan(b);
+        const now = planInfo(), text = p => p ? `${p.day ? [p.day.name, p.day.plan, p.day.load ? 'Load ' + p.day.load : '', p.day.offload].filter(Boolean).join(' · ') : 'no record day today'}${p.problem ? ` (${p.problem})` : ''}` : 'cleared';
+        if (text(had) !== text(now) || (had && had.source) !== (now && now.source)) log(`Plan from ${now ? now.source : had.source}: ${text(now)}`);
+        return json(res, 200, { ok: true, plan: now });
+      }
       // names, labels, mapping and show name are settings too: the Control page edits them in place
       if (url === '/api/rename') {
         const d = devices.find(x => x.c.id === b.id);
         if (!d) return json(res, 404, { error: 'no such device' });
         const name = cleanText(b.name, 24);
         if (!name) return json(res, 400, { error: 'a device needs a name', name: d.c.name });
-        if (name !== d.c.name) { log(`${d.c.id} renamed from "${d.c.name}" to "${name}"`); d.c.name = name; d.set({ name }); saveShowData(); }
+        if (name !== d.c.name) { act(`${d.c.id} renamed from "${d.c.name}" to "${name}"`, req); d.c.name = name; d.set({ name }); saveShowData(); }
         return json(res, 200, { name });
       }
       if (url === '/api/label') {
         const d = devices.find(x => x.c.id === b.id);
         if (!d) return json(res, 404, { error: 'no such device' });
         const label = cleanText(b.label, 32).toUpperCase();
-        if (label !== (d.c.label || '')) { d.c.label = label; saveShowData(); log(`${b.id} source label "${label}"`); }
+        if (label !== (d.c.label || '')) { d.c.label = label; saveShowData(); act(`${d.c.name} source label "${label}"`, req); }
         return json(res, 200, { label });
       }
       if (url === '/api/show') {
         const name = cleanText(b.showName, 40);
-        if (name !== cfg.showName) { cfg.showName = name; saveShowData(); }
-        return json(res, 200, {});
+        if (name !== cfg.showName) { act(`Show name "${cfg.showName}" → "${name}"`, req); cfg.showName = name; saveShowData(); }
+        return json(res, 200, { showName: cfg.showName });
       }
       if (url === '/api/map') { // a deck's source on the active switcher ({ input: null } = none)
         const d = devices.find(x => x.c.id === b.id), t = cfg.switcher.type, f = srcField();
@@ -3069,20 +3216,20 @@ const server = http.createServer(async (req, res) => {
         if (b.type && b.type !== t) return json(res, 409, { error: `The switcher is now ${SW_TYPES[t]}: reload the page` });
         const [lo, hi] = SRC_RANGE[f], n = b.input === null || b.input === '' || b.input === undefined ? NaN : +b.input;
         const v = Number.isInteger(n) && n >= lo && n <= hi ? n : null; // vMix: 0 is none, as before
-        if (v !== d.c[f]) { d.c[f] = v; saveShowData(); log(`${b.id} mapped to ${v != null ? SRC_WORD[t] + ' ' + v : 'no ' + SRC_WORD[t]}`); }
+        if (v !== d.c[f]) { d.c[f] = v; saveShowData(); act(`${d.c.name} mapped to ${v != null ? SRC_WORD[t] + ' ' + v : 'no ' + SRC_WORD[t]}`, req); }
         return json(res, 200, {});
       }
       if (url === '/api/edl') {
         if ('ref' in b) runtime.edlRef = String(b.ref || '');
         if ('offset' in b) runtime.edlOffset = Math.max(-300, Math.min(300, parseInt(b.offset, 10) || 0));
         saveRuntime();
-        if (b.action === 'start') edl.start();
-        if (b.action === 'stop') edl.stop();
+        if (b.action === 'start' && !edl.active) { act('EDL logging started', req); edl.start(); }
+        if (b.action === 'stop' && edl.active) { act('EDL logging stopped', req); edl.stop(); }
         return json(res, 200, edl.info());
       }
       if (url === '/api/cmd') {
         if (b.action === 'format') return await formatRoute(req, res, b); // await: an error is answered, not a crash
-        return json(res, 200, { results: await runCommand(b) });
+        return json(res, 200, { results: await runCommand(b, req) });
       }
       if (url === '/api/format/check') return json(res, 200, formatPlan(b));
     }
@@ -3111,7 +3258,7 @@ const server = http.createServer(async (req, res) => {
     if (url === '/control' || url === '/control.html') return SETUP ? redirect(res, '/settings') : page(res, 'control.html');
     if (url === '/settings' || url === '/settings.html') return page(res, 'settings.html');
     res.writeHead(404); res.end();
-  } catch (e) { if (!res.headersSent) json(res, 400, { error: e.message }); else res.end(); }
+  } catch (e) { if (!res.headersSent) json(res, e.status || 400, { error: e.message }); else res.end(); }
 }).listen(LISTEN_PORT, () => {
   log(`WPT Record Monitor ${V_SHORT} · ${cfg.title || 'Record monitor'} ${DEMO ? '(DEMO MODE: settings are not saved; EDL logs go to edl-demo) ' : ''}${DEBUG ? '(DEBUG) ' : ''}— monitor http://localhost:${LISTEN_PORT}   control http://localhost:${LISTEN_PORT}/control   settings http://localhost:${LISTEN_PORT}/settings  (${devices.length} devices${sw ? ', ' + SW_TYPES[sw.kind] : ''})`);
   if (SETUP) log(`No config file yet (${cfgPath}). Open http://localhost:${LISTEN_PORT}/settings to add the devices; Save creates it.`);
@@ -3125,6 +3272,27 @@ server.on('error', e => {
   throw e;
 });
 
+// Alarm changes go to the log: once a second, each device's level and issues against what they were. Devices
+// that change the same way in the same second share a line ("ALARM NOT RECORDING: HD 01, HD 02 … (16 devices)").
+// The first 10 s after start are only noted, so decks still connecting aren't logged as alarms.
+const alarmSeen = new Map();
+setInterval(() => {
+  try {
+    const changed = new Map();
+    for (const d of devices) {
+      const s = d.snapshot(), on = s.level === 'alarm' || s.level === 'warn';
+      const key = on ? `${s.level === 'alarm' ? 'ALARM' : 'WARNING'} ${s.issues.map(i => / vs /.test(i) && i.startsWith('TC ') ? 'TIMECODE CHECK' : i).join(' + ')}` : '';
+      const was = alarmSeen.get(d.c.id);
+      alarmSeen.set(d.c.id, key);
+      if (was === undefined || was === key || process.uptime() < 10) continue;
+      const k = key || 'Back to normal';
+      if (!changed.has(k)) changed.set(k, []);
+      changed.get(k).push(d.c.name);
+    }
+    for (const [k, names] of changed) act(`${k}: ${names.length > 4 ? `${names.slice(0, 3).join(', ')} … (${names.length} devices)` : names.join(', ')}`, null, k === 'Back to normal' ? 'ok' : k.startsWith('ALARM') ? 'alarm' : 'warn');
+  } catch (e) { console.log(`alarm log: ${e.message}`); }
+}, 1000);
+
 // close sessions cleanly on Ctrl+C: finish the EDL, free the TASCAM's telnet slot, and save any settings still unsaved
 const shutdown = () => {
   try { edl.stop(); } catch {}
@@ -3137,6 +3305,8 @@ const shutdown = () => {
   } catch {}
   devices.forEach(d => d.stop && d.stop()); if (sw) sw.stop();
   capture.flushSync();
+  log('Monitor stopped');
+  logFile.flushSync();
   setTimeout(() => process.exit(0), 200);
 };
 process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);

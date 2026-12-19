@@ -72,6 +72,18 @@
 
   .log { max-height: 160px; overflow: auto; padding: 8px 14px; font: 12px var(--mono); color: var(--muted); border-top: 1px solid var(--line); }
   .log div { padding: 2px 0; }
+  .log .alarm { color: var(--warn); font-weight: 700; } .log .warn { color: var(--warn); } .log .from { color: var(--dim); }
+  details.act { border-top: 1px solid var(--line); }
+  details.act summary { padding: 8px 14px; font: 700 11px var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); cursor: pointer; }
+  details.act summary:hover { color: var(--text); }
+  details.act .log { border-top: 0; max-height: 220px; padding-top: 0; }
+  .planline { padding: 8px 14px; font: 12px var(--mono); color: var(--muted); border-bottom: 1px solid var(--line); display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: baseline; }
+  .planline b { color: var(--text); font-family: var(--sans); font-size: 13px; }
+  .planline .tag { font: 700 10px var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+  .planline .bad { color: var(--warn); font-weight: 700; }
+  .fmtfoot { margin-right: auto; display: grid; gap: 2px; }
+  #fmtSum { font: 700 13px var(--sans); color: var(--text); }
+  #fmtSum.no { color: var(--warn); }
   .log .ok { color: #6fe0a2; } .log .bad { color: var(--danger); }
   .log:empty { display: none; }
 
@@ -172,6 +184,7 @@
 <main>
   <section>
     <h2>Devices <span class="drv" id="drvSum" hidden></span></h2>
+    <div class="planline" id="planLine" hidden></div>
     <div class="bar">
       <button class="small" data-sel="all">All</button>
       <span id="grpBtns"></span>
@@ -194,6 +207,7 @@
       </table>
     </div>
     <div class="log" id="log"></div>
+    <details class="act" id="actBox"><summary>Activity: every screen, and the alarms</summary><div class="log" id="actLog"></div></details>
   </section>
 
   <section>
@@ -240,12 +254,12 @@
       <span class="hint" id="fmtLast"></span>
     </div>
     <div class="hint" id="fmtHint"></div>
-    <div class="rows" id="fmtRows"></div>
     <div class="warnbox" id="fmtCheck" hidden></div>
     <div class="hint" id="fmtUnknown" hidden></div>
+    <div class="rows" id="fmtRows"></div>
   </div>
   <div class="dfoot">
-    <span class="left hint">Type <b style="color:var(--text)">FORMAT</b> to confirm</span>
+    <span class="fmtfoot"><span id="fmtSum"></span><span class="hint">Type <b style="color:var(--text)">FORMAT</b> to confirm</span></span>
     <input id="fmtConfirm" autocomplete="off">
     <button id="fmtCancel">Cancel</button>
     <button class="danger solid" id="fmtGo" disabled>Format</button>
@@ -267,7 +281,7 @@ const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const safe = (s, max = 64) => String(s || '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, max);
 const fmtRem = s => { if (s == null) return '—'; s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(s % 60).padStart(2, '0')}s`; };
-const post = (url, body) => fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json());
+const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const focused = el => document.activeElement === el;
 
 let S = null, sel = new Set(), built = '', inputsKey = '';
@@ -506,7 +520,9 @@ const yymmdd = (t = new Date()) => `${String(t.getFullYear()).slice(2)}${String(
 const fmtFsType = () => $('fmtFs').value === 'HFS+' ? 'HFS+' : 'exFAT';
 const fmtLimit = () => (S.format && S.format.limits[fmtFsType()]) || (fmtFsType() === 'HFS+' ? 27 : 11);
 const fmtTemplate = () => ((S.format && S.format.templates) || {})[fmtFsType() === 'HFS+' ? 'hfs' : 'exfat'] || 'DCK{drive}_LOAD{load}';
-const fmtLoadVal = () => /^[1-9]$/.test($('fmtLoad').value) ? +$('fmtLoad').value : null;
+const fmtLoads = () => (S.format && S.format.loads) || 9; // sets of drives the show carries (Settings → Drive names)
+const fmtLoadVal = () => /^[1-9]$/.test($('fmtLoad').value) && +$('fmtLoad').value <= fmtLoads() ? +$('fmtLoad').value : null;
+const some = a => a.length > 3 ? `${a.slice(0, 3).join(', ')} and ${a.length - 3} more` : a.join(', ');
 const driveFill = (d, s) => fmtTemplate().replace(/\{(\w+)\}/g, (m, k) => {
   const v = { drive: d.driveId || '', load: fmtLoadVal() ?? '', slot: s.ext ? 'USB' : s.slot, show: safe(S.showName), date: yymmdd() };
   return k in v ? String(v[k]) : m;
@@ -516,23 +532,31 @@ function fmtRows() {
   const fsType = fmtFsType(), max = fmtLimit();
   $('fmtHint').innerHTML = `Names from <b>${esc(fmtTemplate())}</b> (change it in Settings → Drive names). Letters, numbers, _ and - only; ${fsType} allows ${max} characters.`;
   const last = S.format && S.format.lastLoad;
-  $('fmtLast').textContent = last ? `Last formatted: Load ${last}, ${S.format.lastWhen}${S.format.lastFs ? ' (' + S.format.lastFs + ')' : ''}` : 'No load formatted yet';
-  const t = selected().filter(d => d.caps.includes('format'));
+  const pd = S.plan && !S.plan.stale && !S.plan.problem && S.plan.day;
+  $('fmtLast').textContent = (last ? `Last formatted: Load ${last}, ${S.format.lastWhen}${S.format.lastFs ? ' (' + S.format.lastFs + ')' : ''}` : 'No load formatted yet')
+    + (fmtLoads() < 9 ? ` · ${fmtLoads()} set${fmtLoads() > 1 ? 's' : ''} of drives` : '') + (pd && pd.load ? ` · ${S.plan.source}: Load ${pd.load} for ${pd.name || 'today'}` : '');
+  const all = selected().filter(d => d.caps.includes('format'));
+  // devices that can't be formatted now are counted in the box above, not listed one per row: with most
+  // of the kit recording, the drives that will be erased stay at the top of the dialog
+  const rolling = all.filter(d => d.recording || d.state === '82'), off = all.filter(d => !rolling.includes(d) && !d.online);
+  const empty = all.filter(d => !rolling.includes(d) && d.online && d.type !== 'tascam' && !(d.slots || []).some(s => s.mounted));
+  const t = all.filter(d => !rolling.includes(d) && !off.includes(d) && !empty.includes(d));
   $('fmtRows').innerHTML = t.map(d => {
-    if (d.recording || d.state === '82') return `<div class="r"><b>${esc(d.name)}</b><span class="skip">recording — skipped</span></div>`;
-    if (!d.online) return `<div class="r"><b>${esc(d.name)}</b><span class="hint">offline — skipped</span></div>`;
     if (d.type === 'tascam') return `<div class="r"><b>${esc(d.name)}</b><div class="slotline"><label class="slot"><input type="checkbox" class="fs" data-k="${esc(d.id)}|ssd" data-id="${esc(d.id)}" data-slot="ssd"${fmtChecked[d.id + '|ssd'] === false ? '' : ' checked'}> SSD — quick format (the TASCAM has no volume name)</label></div></div>`;
     const slots = (d.slots || []).filter(s => s.mounted);
-    if (!slots.length) return `<div class="r"><b>${esc(d.name)}</b><span class="hint">no media mounted</span></div>`;
     const anyActive = slots.some(s => s.active);
     return `<div class="r"><b>${esc(d.name)}</b><div class="slotline">${slots.map(s => {
       const k = fmtKey(d, s), on = k in fmtChecked ? fmtChecked[k] : s.active || !anyActive, edited = k in fmtEdits;
       return `<div class="slot" data-k="${esc(k)}"><label><input type="checkbox" class="fs" data-k="${esc(k)}" data-id="${esc(d.id)}" data-slot="${s.slot ?? ''}" data-device="${esc(s.device || '')}" data-ext="${s.ext ? 1 : 0}"${on ? ' checked' : ''}> ${esc(s.ext ? 'USB' : 'Slot ' + s.slot)} <span class="now">(now <b>${esc(s.name || 'unnamed')}</b>${s.active && slots.length > 1 ? ', recording target' : ''})</span> →</label><input type="text" class="vn" data-k="${esc(k)}" maxlength="40" autocomplete="off" spellcheck="false" value="${esc(edited ? fmtEdits[k] : driveFill(d, s))}" aria-label="New name for ${esc(d.name)} ${esc(s.ext ? 'USB' : 'slot ' + s.slot)}"><span class="cnt"></span><span class="ed"${edited ? '' : ' hidden'}>edited <button class="small rs" data-k="${esc(k)}" title="Back to the template name">↺</button></span><span class="why" hidden></span></div>`;
     }).join('')}</div></div>`;
-  }).join('') || '<div class="hint">None of the selected devices can be formatted from here.</div>';
-  const rolling = t.filter(d => d.recording || d.state === '82');
-  $('fmtBlock').hidden = !rolling.length;
-  $('fmtBlock').innerHTML = rolling.length ? `<b>${rolling.length} recording device${rolling.length > 1 ? 's are' : ' is'} skipped:</b> ${rolling.map(d => esc(d.name)).join(', ')}. Recording media can't be formatted.` : '';
+  }).join('') || '<div class="hint">None of the selected devices can be formatted now.</div>';
+  const skipped = [
+    rolling.length && `<b>${rolling.length} recording</b> (${esc(some(rolling.map(d => d.name)))}): recording media can't be formatted`,
+    off.length && `<b>${off.length} offline</b> (${esc(some(off.map(d => d.name)))})`,
+    empty.length && `<b>${empty.length} with no media</b> (${esc(some(empty.map(d => d.name)))})`,
+  ].filter(Boolean);
+  $('fmtBlock').hidden = !skipped.length;
+  $('fmtBlock').innerHTML = skipped.length ? `Left out: ${skipped.join(' · ')}.` : '';
   fmtValidate(); fmtScheduleCheck();
 }
 // template names follow the Load box and filesystem; edited names stay as typed
@@ -573,7 +597,7 @@ function fmtValidate() {
     if (why) fmtBad.push(`${who}: ${why}`);
   }
   const hasHd = fmtTargets().some(t => t.slots.length);
-  if (hasHd && !fmtLoadVal()) fmtBad.push('Load: 1 to 9');
+  if (hasHd && !fmtLoadVal()) fmtBad.push(`Load: 1 to ${fmtLoads()}`);
   $('fmtLoad').classList.toggle('bad', hasHd && !fmtLoadVal());
   checkFmt();
 }
@@ -606,7 +630,16 @@ function checkFmt() {
   const any = $('fmtRows').querySelectorAll('.fs:checked').length > 0;
   const warned = fmtCheckRes && fmtCheckRes.warnings.length;
   const acked = !warned || ($('fmtAck') && $('fmtAck').checked);
-  $('fmtGo').disabled = !(any && !fmtBad.length && !fmtPending && fmtCheckRes && !(fmtCheckRes.problems || []).length && acked && $('fmtConfirm').value.trim() === 'FORMAT');
+  const typed = $('fmtConfirm').value.trim() === 'FORMAT';
+  $('fmtGo').disabled = !(any && !fmtBad.length && !fmtPending && fmtCheckRes && !(fmtCheckRes.problems || []).length && acked && typed);
+  // what Format will do, or the one thing still in its way
+  const n = $('fmtRows').querySelectorAll('.fs:checked').length, devs = new Set([...$('fmtRows').querySelectorAll('.fs:checked')].map(c => c.dataset.id)).size;
+  const what = `${n} drive${n === 1 ? '' : 's'} on ${devs} device${devs === 1 ? '' : 's'}`;
+  const why = !any ? 'Nothing is ticked to format' : fmtBad.length ? `${fmtBad[0]}${fmtBad.length > 1 ? ` (and ${fmtBad.length - 1} more)` : ''}` : fmtPending ? 'Checking the drives…'
+    : !fmtCheckRes ? "The load check didn't answer" : (fmtCheckRes.problems || []).length ? "Can't format yet: see the box above" : !acked ? `Tick "I've checked these drives" above` : '';
+  const sum = $('fmtSum');
+  sum.textContent = why ? (any ? `${what} ticked. ${why}` : why) : `Erases ${what}`;
+  sum.classList.toggle('no', !!why);
 }
 function askPin(why) {
   return new Promise(resolve => {
@@ -617,7 +650,7 @@ function askPin(why) {
     $('pinCancel').onclick = () => done(false);
     $('dPin').onclose = () => done(false); // Esc
     $('pinGo').onclick = async () => {
-      const r = await fetch('/api/unlock', { method: 'POST', body: JSON.stringify({ pin: $('pinIn').value }) }).then(r => r.json()).catch(() => ({ error: 'no answer from the monitor' }));
+      const r = await post('/api/unlock', { pin: $('pinIn').value }).catch(() => ({ error: 'no answer from the monitor' }));
       if (r.ok) done(true); else { $('pinErr').textContent = r.error || 'Wrong PIN'; $('pinIn').select(); }
     };
     $('pinIn').onkeydown = e => { if (e.key === 'Enter') $('pinGo').onclick(); };
@@ -629,14 +662,16 @@ $('bFormat').onclick = async () => {
   const f = S.format || {};
   fmtEdits = {}; fmtChecked = {}; fmtCheckRes = null; fmtAckFor = '';
   $('fmtFs').value = f.lastFs === 'HFS+' ? 'HFS+' : 'exFAT';
-  $('fmtLoad').value = f.lastLoad ? f.lastLoad % 9 + 1 : 1; // the next load, 9 wraps to 1
+  // the load planned for today if the plan gives one; else the next load, going back to 1 after the last set
+  const planned = S.plan && !S.plan.stale && !S.plan.problem && S.plan.day && S.plan.day.load;
+  $('fmtLoad').value = planned && planned <= fmtLoads() ? planned : f.lastLoad ? f.lastLoad % fmtLoads() + 1 : 1;
   $('fmtConfirm').value = ''; $('fmtCheck').hidden = true; $('fmtUnknown').hidden = true;
   fmtRows(); $('dFormat').showModal();
 };
 $('fmtFs').onchange = fmtRows;
 $('fmtLoad').oninput = () => { const v = $('fmtLoad').value.replace(/[^1-9]/g, '').slice(-1); if ($('fmtLoad').value !== v) $('fmtLoad').value = v; fmtRefill(); };
 $('fmtLoad').onfocus = () => $('fmtLoad').select();
-const bumpLoad = n => { const v = fmtLoadVal() || (n > 0 ? 0 : 1); $('fmtLoad').value = ((v - 1 + n + 9) % 9) + 1; fmtRefill(); };
+const bumpLoad = n => { const L = fmtLoads(), v = fmtLoadVal() || (n > 0 ? 0 : 1); $('fmtLoad').value = ((v - 1 + n + L) % L) + 1; fmtRefill(); };
 $('loadUp').onclick = () => bumpLoad(1); $('loadDn').onclick = () => bumpLoad(-1);
 $('fmtRows').addEventListener('change', e => { if (e.target.classList.contains('fs')) { fmtChecked[e.target.dataset.k] = e.target.checked; fmtValidate(); fmtScheduleCheck(); } });
 $('fmtRows').addEventListener('input', e => {
@@ -748,7 +783,7 @@ function render(s) {
   if (!focused(sn) && sn.value !== (s.showName || '')) { sn.value = s.showName || ''; sn.scrollLeft = sn.scrollWidth; }
   showSafePreview();
   if (built !== s.devices.map(d => d.id).join(',')) buildRows();
-  groupButtons(); updateRows(); renderEdl(); driveSummary();
+  groupButtons(); updateRows(); renderEdl(); driveSummary(); planLine();
   const w = $('setErr');
   w.hidden = !s.settingsError;
   if (s.settingsError) { w.textContent = 'SETTINGS NOT SAVED'; w.title = `config.json: ${s.settingsError}. The changes are live, and are saved as soon as the file can be written.`; }
@@ -766,6 +801,43 @@ function driveSummary() {
   el.classList.toggle('mixed', groups.length > 1);
   el.title = 'The load each drive in the decks shows, read from its volume name';
 }
+// the day's plan, when a helper on the monitor PC sends one (the Airtable sync): day, record plan, load, offload
+let planHtml = '';
+function planLine() {
+  const el = $('planLine'), p = S.plan;
+  let html = '';
+  if (p) {
+    const d = p.day, parts = [`<span class="tag">${esc(p.source)}</span>`];
+    if (p.stale) parts.push(`<span class="bad">not heard from since ${new Date(p.at).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit' })}: what follows may be out of date</span>`);
+    if (p.problem) parts.push(`<span class="bad">${esc(p.problem)}</span>`);
+    if (d) {
+      parts.push(`<b>${esc(d.name || 'Today')}</b>`);
+      if (d.show) parts.push(esc(d.show));
+      if (d.plan) parts.push(esc(d.plan));
+      if (d.load) {
+        const shown = S.drives ? Object.keys(S.drives.loads).map(Number) : [];
+        const wrong = shown.length && !(shown.length === 1 && shown[0] === d.load);
+        parts.push(wrong ? `<span class="bad">Load ${d.load} planned: the drives show Load ${esc(shown.sort().join(' and '))}</span>` : `Load ${d.load}`);
+      }
+      if (d.offload) parts.push(`offload: ${esc(d.offload)}`);
+      if (d.note) parts.push(esc(d.note));
+    } else if (!p.problem) parts.push('no record day today');
+    for (const h of p.holds || []) parts.push(`<span class="bad">Load ${h.load} still holds ${esc(h.day)} (${esc(h.status)})</span>`);
+    html = parts.join(' ');
+  }
+  if (html === planHtml) return;
+  planHtml = html; el.hidden = !html; el.innerHTML = html;
+}
+// what was done on any screen, and what the alarms did: read from the server while the list is open
+async function loadActivity() {
+  if (!$('actBox').open) return;
+  const r = await fetch('/api/log?n=80').then(r => r.json()).catch(() => null);
+  if (!r) return;
+  $('actLog').innerHTML = (r.lines.slice().reverse().map(l => `<div class="${esc(l.kind)}">${new Date(l.at).toLocaleTimeString([], { hour12: false })}  ${esc(l.text)}${l.from ? ` <span class="from">· ${esc(l.from)}</span>` : ''}</div>`).join('') || '<div>Nothing yet.</div>')
+    + (r.fileError ? `<div class="bad">The log file can't be written (${esc(r.fileError)}).</div>` : r.file ? `<div class="from">Everything is also kept in ${esc(r.file)}</div>` : '');
+}
+$('actBox').addEventListener('toggle', loadActivity);
+setInterval(loadActivity, 3000);
 const es = new EventSource('/events');
 es.onmessage = e => render(JSON.parse(e.data));
 loadFiles(); setInterval(loadFiles, 10000);
